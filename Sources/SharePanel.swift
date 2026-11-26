@@ -276,7 +276,12 @@ struct SharePanel: View {
         let on = controller.state.linkWanted
         switch controller.state.mode {
         case .automatic: return on ? "Pause" : "Resume"
-        case .onDemand: return on ? "Disconnect" : "Connect"
+        case .onDemand:
+            if on { return "Disconnect" }
+            // Only call it Force Connect when there is actually something to
+            // force past. Naming the action after the override is honest: the
+            // user knowingly pushes through a condition the app flagged.
+            return controller.state.phase == .loop ? "Force Connect" : "Connect"
         }
     }
 

@@ -93,24 +93,32 @@ struct ShareState: Sendable {
 
     var phase: Phase {
         guard link.interface != nil else { return .noPhone }
+        // An explicit Pause/Disconnect wins the label: the user asked for this.
         if override == .off { return .notSharing }
+
+        // A recognised loop only governs while the user is NOT forcing it.
+        //
+        // The daemon writes "loop" when it stands down, but after pressing
+        // Force Connect it keeps that old value until its next run rewrites the
+        // beacon. Reading it unguarded made the panel flash "Not needed right
+        // now" for a moment before settling on "Sharing internet".
+        let health: ShareState.PathHealth =
+            (pathHealth == .loop && override == .on) ? .unknown : pathHealth
+
+        if health == .loop { return .loop }
+
         if override == .none && mode == .onDemand { return .notSharing }
-        // Checked before the provisioned guard on purpose: when the daemon
-        // recognises a pointless loop it also tears the link down, so
-        // `provisioned` is false. Without this ordering the panel would sit on
-        // "Connecting…" forever instead of saying why it is standing down.
-        if pathHealth == .loop { return .loop }
         guard link.provisioned else { return .connecting }
         // Provisioned is necessary but not sufficient: the address can be in
         // place while NAT translates nothing. Only report success when the
         // daemon has actually put a packet through; only report failure when it
         // has actually tried and failed. An absent beacon is not evidence.
-        switch pathHealth {
+        switch health {
         case .verified: return .connected
         case .failed: return .degraded
-        // Already handled above; unreachable here because the loop check returns
-        // early. Kept explicit so adding a future health case fails to compile
-        // rather than silently falling through.
+        // Masked to .unknown above whenever we are forcing, so this is only
+        // reachable if a future caller forgets to. Kept explicit so adding a
+        // health case fails to compile rather than falling through silently.
         case .loop: return .loop
         case .unknown: return .connecting
         }
