@@ -23,6 +23,10 @@ struct ShareState: Sendable {
     var override: ShareOverride = .none
     var trafficFlowing: Bool = false
 
+    /// The daemon's own verdict on whether forwarded traffic actually works.
+    /// Defaults to false so the panel never claims success before it is proven.
+    var pathVerified: Bool = false
+
     /// Throughput attributable to the phone, in bytes per second.
     ///
     /// Direction is from the phone's point of view: `downPerSecond` is data the
@@ -39,7 +43,13 @@ struct ShareState: Sendable {
         case noPhone
         case notSharing
         case connecting
+        /// Provisioned, and the daemon has proven the phone can reach the
+        /// internet through this Mac.
         case connected
+        /// Provisioned, but the daemon's own probe says traffic is not getting
+        /// out. The link is up and the phone has an address; the internet is
+        /// not actually working.
+        case degraded
     }
 
     /// Whether the app is currently trying to keep the link up, whether or not
@@ -62,7 +72,10 @@ struct ShareState: Sendable {
         if override == .off { return .notSharing }
         if override == .none && mode == .onDemand { return .notSharing }
         guard link.provisioned else { return .connecting }
-        return .connected
+        // Provisioned is necessary but not sufficient: the address can be in
+        // place while NAT translates nothing. Only report "connected" when the
+        // daemon's probe has actually put a packet through.
+        return pathVerified ? .connected : .degraded
     }
 }
 
@@ -85,6 +98,7 @@ final class ShareController {
     private let directory = URL(fileURLWithPath: "/usr/local/var/relay", isDirectory: true)
     private var stateURL: URL { directory.appendingPathComponent("state.json") }
     private var sessionURL: URL { directory.appendingPathComponent("session") }
+    private var healthURL: URL { directory.appendingPathComponent("health") }
 
     init() {
         let saved = readPersisted()
@@ -213,6 +227,7 @@ final class ShareController {
 
         state.link = snapshot
         state.trafficFlowing = snapshot.provisioned && moved
+        state.pathVerified = Self.readVerification(from: healthURL)
         lastSnapshot = snapshot
         lastSampleTime = now
 
@@ -233,6 +248,18 @@ final class ShareController {
         let nonce = String(Int(Date().timeIntervalSince1970 * 1000))
         try? Data(nonce.utf8)
             .write(to: directory.appendingPathComponent("nudge"), options: .atomic)
+    }
+
+    /// The daemon writes "1 <epoch>" once it has proven a packet can traverse
+    /// the phone's path. Treat it as false unless it is recent: a beacon left
+    /// over from an earlier session must not make the panel claim a healthy
+    /// link, and the daemon rewrites it every run anyway.
+    private static func readVerification(from url: URL) -> Bool {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
+        let parts = text.split(separator: " ")
+        guard parts.count >= 2, parts[0] == "1", let epoch = Double(parts[1]) else { return false }
+        // The watchdog runs every 30s; allow generous slack for a busy machine.
+        return Date().timeIntervalSince1970 - epoch < 120
     }
 
     // MARK: - User intents

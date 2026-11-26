@@ -37,6 +37,14 @@ CFG_DIR=/usr/local/var/relay
 # is translated - so the phone's DNS and TCP handshakes leave but replies never
 # come back. Must stay `com.apple/relay`.
 PF_ANCHOR_NAME=com.apple/relay
+# Health beacon the app reads. "1 <epoch>" means the path was proven at that
+# time; anything else means the app must not claim the phone is online.
+STATUS_FILE=/usr/local/var/relay/health
+# Reachable-only-if-forwarding-works target. A bare TCP connect needs no DNS and
+# no TLS, so a failure means the network path is broken rather than a captive
+# portal or a slow resolver.
+PROBE_HOST=1.1.1.1
+PROBE_PORT=443
 
 # --- converge loop --------------------------------------------------------
 # launchd drops WatchPaths events that arrive while this job is already
@@ -169,6 +177,9 @@ fi
 
 if [ "$SHOULD_SHARE" = 0 ]; then
     teardown
+    # Deliberately clear the health beacon: sharing is off, so the app must not
+    # show a verified link no matter what the last run recorded.
+    write_status 0
     finish
 fi
 # --- configure ------------------------------------------------------------
@@ -199,13 +210,45 @@ kernel_rules=$(/sbin/pfctl -a "$PF_ANCHOR_NAME" -sn 2>/dev/null \
     | awk '/^nat on /{print}')
 pf_enabled=$(/sbin/pfctl -s info 2>/dev/null | awk '/^Status: Enabled/{print 1; exit}')
 
-# Fast path: everything already in place.
+# --- prove the path actually works ---------------------------------------
+# Everything below can look perfect while the phone has no internet: the rules
+# load, `pfctl -sn` prints them, the gateway address sits on the interface and
+# the app says "Connected". A dot-vs-slash anchor name did exactly that once -
+# rules present but never evaluated, so nothing was translated.
+#
+# So stop trusting configuration and test the outcome. The connection is opened
+# *from* the gateway address, which forces the packet down the real forwarded
+# path through NAT to a public IP. Any single working uplink is enough.
+#
+# Status is written for the app to read, so the panel can never claim "Connected"
+# while the path is dead.
+probe_path() {
+    local dev
+    for dev in $uplink_list; do
+        /usr/bin/nc -z -w 4 -s "$GATEWAY" "$PROBE_HOST" "$PROBE_PORT" >/dev/null 2>&1 || continue
+        return 0
+    done
+    return 1
+}
+
+write_status() {
+    # 1 = verified working, 0 = broken. The app reads this to decide whether it
+    # may show "Connected"; it is rewritten on every run, so a stale "1" cannot
+    # outlive the link.
+    printf '%s %s\n' "$1" "$(date +%s)" > "$STATUS_FILE" 2>/dev/null || true
+}
+
+# Fast path: configuration in place AND the path has just been proven. Checking
+# the probe first means a silently-broken-but-present rule set can never take
+# this shortcut, which is exactly how the anchor bug survived.
 if has "$gw_list" "$USB_IF" \
    && [ "$stale_gw" = 0 ] \
    && [[ $plist_content == *"<string>$USB_IF</string>"* ]] \
    && [ "$kernel_rules" = "$expected_rules" ] \
    && [ "$pf_enabled" = 1 ] \
-   && [ "$fwd" = 1 ]; then
+   && [ "$fwd" = 1 ] \
+   && probe_path; then
+    write_status 1
     finish
 fi
 
@@ -267,4 +310,33 @@ fi
 # /etc/bootpd.plist and spawns only when a DHCP packet arrives. Do NOT start
 # bootpd manually: launchd owns UDP/67 and a second instance loses the port.
 
+# --- verify, and force a rebuild if the result is wrong --------------------
+# The configuration is now supposedly complete. Prove it: open a TCP connection
+# from the gateway address so the packet takes the real forwarded path through
+# NAT. `pfctl -sn` printing rules is not evidence they are evaluated - the
+# anchor-name bug showed rules can be present, look right, and translate nothing.
+#
+# If the first attempt fails, tear the rules down and rebuild them once, then
+# test again. A silently-wrong-but-present rule set would otherwise keep taking
+# the fast path forever.
+if probe_path; then
+    STATUS_OK=1
+else
+    STATUS_OK=0
+    printf '%s\n' "$expected_rules" > "$PF_ANCHOR"
+    /sbin/pfctl -e >/dev/null 2>&1 || true
+    /sbin/pfctl -a "$PF_ANCHOR_NAME" -F all >/dev/null 2>&1 || true
+    /sbin/pfctl -a "$PF_ANCHOR_NAME" -f "$PF_ANCHOR" >/dev/null 2>&1 || true
+    /usr/sbin/sysctl -w net.inet.ip.forwarding=1 >/dev/null 2>&1 || true
+
+    if probe_path; then
+        STATUS_OK=1
+    fi
+fi
+
+write_status "$STATUS_OK"
+
+# A broken path is reported in the beacon rather than hidden, so the panel shows
+# the truth. Still exit 0: this is a network state, not a script failure, and a
+# non-zero exit would make launchd treat the job as crashing.
 finish

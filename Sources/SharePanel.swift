@@ -46,6 +46,7 @@ struct MenuBarLabel: View {
         case .notSharing: "Not sharing"
         case .connecting: "Connecting"
         case .connected: "Sharing internet"
+        case .degraded: "Connected but not routing"
         }
     }
 }
@@ -99,13 +100,14 @@ struct SharePanel: View {
         case .notSharing: "pause.circle"
         case .connecting: "arrow.triangle.2.circlepath"
         case .connected: "checkmark.circle.fill"
+        case .degraded: "exclamationmark.triangle.fill"
         }
     }
 
     private var headerTint: Color {
         switch controller.state.phase {
         case .connected: .green
-        case .connecting: .orange
+        case .connecting, .degraded: .orange
         case .notSharing, .noPhone: .secondary
         }
     }
@@ -116,6 +118,7 @@ struct SharePanel: View {
         case .notSharing: controller.state.isPaused ? "Paused" : "Not sharing"
         case .connecting: "Connecting…"
         case .connected: "Sharing internet"
+        case .degraded: "Not routing yet"
         }
     }
 
@@ -135,6 +138,10 @@ struct SharePanel: View {
             return "Waiting for the phone to take an address."
         case .connected:
             return deviceSummary
+        case .degraded:
+            // Address is in place but the daemon's probe says nothing gets out.
+            // Saying "connected" here is exactly the lie that hid the NAT bug.
+            return "Phone has an address but no internet through the Mac."
         }
     }
 
