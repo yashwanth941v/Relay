@@ -59,4 +59,19 @@ rm -rf "$DEST"
 cp -R "$APP" "$DEST"
 echo "Installed $DEST"
 
+# The daemon lives outside the bundle and is easy to forget. Editing
+# daemon/relay and running only this script used to leave the old root daemon in
+# place, so the app and the thing that actually configures the network drifted
+# apart - which is exactly how the NAT anchor bug reached a live session.
+# Install it here so there is only one place to build.
+if [ -f daemon/relay ]; then
+    if cmp -s daemon/relay /usr/local/bin/relay; then
+        echo "Daemon already up to date"
+    else
+        sudo install -m 755 -o root -g wheel daemon/relay /usr/local/bin/relay
+        sudo launchctl kickstart -k system/com.local.relay 2>/dev/null || true
+        echo "Installed daemon -> /usr/local/bin/relay"
+    fi
+fi
+
 echo "Built $APP"
