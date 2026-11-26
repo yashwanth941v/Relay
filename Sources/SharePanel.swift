@@ -171,17 +171,35 @@ struct SharePanel: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
-                Button("Connect") { controller.connect() }
-                    .disabled(controller.state.link.interface == nil)
+                Button(connectLabel) { controller.connect() }
+                    .disabled(!canConnect)
 
                 Button("Disconnect") { controller.disconnect() }
-                    .disabled(!controller.state.link.provisioned)
+                    .disabled(!canDisconnect)
 
                 Spacer(minLength: 0)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
+    }
+
+    // Exactly one of these is ever active: you can only start a link that is
+    // down, or stop one that is up. Both stay visible so the panel does not
+    // reflow as state changes.
+    private var canConnect: Bool {
+        controller.state.link.interface != nil && !controller.state.link.provisioned
+    }
+
+    private var canDisconnect: Bool {
+        controller.state.link.provisioned
+    }
+
+    /// In Automatic mode a phone connects on its own, so the button only exists
+    /// to override a manual disconnect or retry a stalled link - "Force"
+    /// describes that. In On demand it is the normal way to start sharing.
+    private var connectLabel: String {
+        controller.state.mode == .automatic ? "Force Connect" : "Connect"
     }
 
     private var modeBinding: Binding<SharingMode> {
