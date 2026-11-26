@@ -47,6 +47,7 @@ struct MenuBarLabel: View {
         case .connecting: "Connecting"
         case .connected: "Sharing internet"
         case .degraded: "Connected but not routing"
+        case .loop: "Not needed, using your phone's hotspot"
         }
     }
 }
@@ -101,6 +102,7 @@ struct SharePanel: View {
         case .connecting: "arrow.triangle.2.circlepath"
         case .connected: "checkmark.circle.fill"
         case .degraded: "exclamationmark.triangle.fill"
+        case .loop: "wifi.slash"
         }
     }
 
@@ -108,7 +110,8 @@ struct SharePanel: View {
         switch controller.state.phase {
         case .connected: .green
         case .connecting, .degraded: .orange
-        case .notSharing, .noPhone: .secondary
+        // Neutral, not a warning: standing down here is correct behaviour.
+        case .loop, .notSharing, .noPhone: .secondary
         }
     }
 
@@ -119,6 +122,7 @@ struct SharePanel: View {
         case .connecting: "Connecting…"
         case .connected: "Sharing internet"
         case .degraded: "Not routing yet"
+        case .loop: "Not needed right now"
         }
     }
 
@@ -147,6 +151,19 @@ struct SharePanel: View {
             // Address is in place but the daemon's probe says nothing gets out.
             // Saying "connected" here is exactly the lie that hid the NAT bug.
             return "Phone has an address but no internet through the Mac."
+        case .loop:
+            // Explain the reasoning, not just the outcome: "not needed" alone
+            // looks like the app gave up. The double data use is the useful part
+            // - that is what this is saving.
+            //
+            // Only On demand has an explicit Connect, so only mention it there.
+            // Automatic mode's button toggles Pause/Resume and never sets a
+            // force-on override, so telling an Automatic user to "Press Connect"
+            // would send them looking for a button that is not on screen.
+            if controller.state.mode == .onDemand {
+                return "The Mac is already online through this iPhone's hotspot, so relaying would loop traffic back through the same phone. Press Connect to force it."
+            }
+            return "The Mac is already online through this iPhone's hotspot, so relaying would loop traffic back through the same phone. Switch to On demand to force it."
         }
     }
 

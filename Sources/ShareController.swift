@@ -39,6 +39,10 @@ struct ShareState: Sendable {
         case verified
         /// The daemon tried and could not get out. Actionable.
         case failed
+        /// Deliberately idle: the Mac's uplink is this same phone's hotspot, so
+        /// relaying would send traffic back through the phone it came from.
+        /// Nothing is broken, so this must not read as a fault.
+        case loop
         /// No fresh verdict: daemon mid-run, just plugged in, sharing off.
         case unknown
     }
@@ -66,6 +70,10 @@ struct ShareState: Sendable {
         /// out. The link is up and the phone has an address; the internet is
         /// not actually working.
         case degraded
+        /// Standing down on purpose: the Mac's own connection is this same
+        /// phone's hotspot, so relaying would send traffic back through the
+        /// phone it came from. Nothing is wrong - the relay is just pointless.
+        case loop
     }
 
     /// Whether the app is currently trying to keep the link up, whether or not
@@ -87,6 +95,11 @@ struct ShareState: Sendable {
         guard link.interface != nil else { return .noPhone }
         if override == .off { return .notSharing }
         if override == .none && mode == .onDemand { return .notSharing }
+        // Checked before the provisioned guard on purpose: when the daemon
+        // recognises a pointless loop it also tears the link down, so
+        // `provisioned` is false. Without this ordering the panel would sit on
+        // "Connecting…" forever instead of saying why it is standing down.
+        if pathHealth == .loop { return .loop }
         guard link.provisioned else { return .connecting }
         // Provisioned is necessary but not sufficient: the address can be in
         // place while NAT translates nothing. Only report success when the
@@ -95,6 +108,10 @@ struct ShareState: Sendable {
         switch pathHealth {
         case .verified: return .connected
         case .failed: return .degraded
+        // Already handled above; unreachable here because the loop check returns
+        // early. Kept explicit so adding a future health case fails to compile
+        // rather than silently falling through.
+        case .loop: return .loop
         case .unknown: return .connecting
         }
     }
@@ -292,6 +309,7 @@ final class ShareController {
         switch parts[0] {
         case "1": return .verified
         case "0": return .failed
+        case "loop": return .loop
         default: return .unknown
         }
     }

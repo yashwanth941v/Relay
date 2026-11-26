@@ -151,6 +151,28 @@ done
 # Fallback so a transiently missing default route does not leave us with none.
 [ -n "$uplink_list" ] || uplink_list="en0"$'\n'
 
+# --- pointless-loop detection ---------------------------------------------
+# If the Mac's own internet comes from an iPhone Personal Hotspot, and the phone
+# plugged into the USB port is that same iPhone, relaying is worse than useless:
+# traffic travels phone -> USB -> Mac -> Wi-Fi -> back to the same phone ->
+# cellular. Same radio, extra hop, and the data is counted twice. Nothing is
+# broken, so this must not look like a fault - it is simply not needed.
+#
+# Apple hands out 172.20.10.0/28 on Personal Hotspot, and the Wi-Fi uplink being
+# inside that range is the reliable signal. Cheap to check, so check every run.
+#
+# Test whether the DEFAULT route (the one traffic actually follows) is the Wi-Fi
+# link inside that range - not whether en0 is the only uplink. A VPN tunnel such
+# as Cloudflare WARP adds utun8 to uplink_list, and an "is it exactly en0?"
+# comparison then never matched, silently disabling this check.
+LOOP=0
+if [ -n "$USB_IF" ] && [ "${default_if:-}" = "en0" ]; then
+    uplink_gw=$(/sbin/route -n get default 2>/dev/null | awk '/gateway:/{print $2}')
+    case "${uplink_gw:-}" in
+        172.20.10.*) LOOP=1 ;;
+    esac
+fi
+
 # --- health helpers -------------------------------------------------------
 # Defined before `teardown` because teardown clears the beacon. Bash needs a
 # function defined before the line that calls it: when it lived further down,
@@ -177,9 +199,12 @@ probe_path() {
 }
 
 write_status() {
-    # 1 = verified working, 0 = tried and failed. Published so the app never
-    # claims "Connected" on configuration alone; rewritten every run so a stale
-    # verdict cannot outlive the link.
+    # 1  = verified working
+    # 0  = tried and failed
+    # loop = deliberately idle: the Mac's uplink is this same phone's hotspot,
+    #        so relaying would loop traffic back through the phone it came from
+    # Published so the app never claims "Connected" on configuration alone;
+    # rewritten every run so a stale verdict cannot outlive the link.
     printf '%s %s\n' "$1" "$(date +%s)" > "$STATUS_FILE" 2>/dev/null || true
 }
 
@@ -214,11 +239,24 @@ if [ "$APP_ALIVE" = 1 ] && [ -n "$USB_IF" ]; then
     esac
 fi
 
+# An explicit Connect still wins over loop detection: the user may be forcing it
+# on purpose (for example the Mac is joined to a DIFFERENT iPhone's hotspot).
+# Automatic mode is where silently wasting data would be wrong.
+if [ "$LOOP" = 1 ] && [ "$OVERRIDE" != on ]; then
+    SHOULD_SHARE=0
+fi
+
 if [ "$SHOULD_SHARE" = 0 ]; then
     teardown
-    # Deliberately clear the health beacon: sharing is off, so the app must not
-    # show a verified link no matter what the last run recorded.
-    write_status 0
+    # Report WHY we are idle. A loop is not a failure, and saying "0" would make
+    # the panel warn about a phone that simply does not need the relay.
+    if [ "$LOOP" = 1 ] && [ "$OVERRIDE" != on ]; then
+        write_status loop
+    else
+        # Sharing is off, so the app must not show a verified link no matter
+        # what the last run recorded.
+        write_status 0
+    fi
     finish
 fi
 # --- configure ------------------------------------------------------------
