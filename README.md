@@ -39,7 +39,7 @@ Wi-Fi network directly. The network sees exactly one device.
 
 | Path | Role |
 |---|---|
-| `Sources/` | SwiftUI menu bar app (status, Connect/Disconnect, mode) |
+| `Sources/` | SwiftUI menu bar app (status, Pause/Resume, mode) |
 | `daemon/relay` | Root script that reconciles the kernel to desired state |
 | `daemon/com.local.relay.plist` | LaunchDaemon, event-driven via `WatchPaths` |
 
@@ -88,12 +88,14 @@ priority route, so any other live path wins and the cable sits idle.
 The menu bar icon shows state at a glance. Click it for the device name, its IP,
 byte counts, and:
 
-- **Automatic** — share with whatever iPhone appears. The button reads **Force
-  Connect** and exists to override a manual disconnect or retry a stalled link.
+- **Automatic** — share with whatever iPhone appears. The button reads **Pause**
+  and **Resume**: pausing holds the link off until you resume, and resuming hands
+  control back to the mode so the next phone that appears is shared on its own.
 - **On demand** — nothing is shared until you press Connect (useful when you only
   want to charge, or don't want to share with someone else's phone).
 
-Only one of Connect / Disconnect is ever active. Quitting the app stops sharing
+There is a single primary button, worded for the current mode: Pause/Resume in
+Automatic, Connect/Disconnect in On demand. Quitting the app stops sharing
 entirely.
 
 ## Notes and limits

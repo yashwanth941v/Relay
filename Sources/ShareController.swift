@@ -217,16 +217,19 @@ final class ShareController {
 
     // MARK: - User intents
 
-    /// Bring the link up now and keep it up for this session.
-    func connect() {
-        state.override = .on
-        writeState()
-    }
-
-    /// Drop the link and keep it down until the user asks again. Persisted, so
-    /// nothing reconnects behind the user's back — including across relaunches.
-    func disconnect() {
-        state.override = .off
+    /// The single primary control, in whatever direction the current mode
+    /// implies.
+    ///
+    /// Resuming deliberately clears the override instead of latching "on": in
+    /// Automatic that hands control back to the mode, so the link comes up on
+    /// its own when a phone appears rather than needing another press. On
+    /// demand is the one mode where "on" must latch, since nothing else would
+    /// ever start the link.
+    func toggleSharing() {
+        switch state.mode {
+        case .automatic: state.override = state.linkWanted ? .off : .none
+        case .onDemand: state.override = state.linkWanted ? .none : .on
+        }
         writeState()
     }
 

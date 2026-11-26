@@ -112,7 +112,7 @@ struct SharePanel: View {
     private var headline: String {
         switch controller.state.phase {
         case .noPhone: "No iPhone connected"
-        case .notSharing: "Not sharing"
+        case .notSharing: controller.state.isPaused ? "Paused" : "Not sharing"
         case .connecting: "Connecting…"
         case .connected: "Sharing internet"
         }
@@ -126,7 +126,7 @@ struct SharePanel: View {
             if controller.state.mode == .onDemand {
                 "On demand. Press Connect to share."
             } else {
-                "Disconnected. Press Connect to share."
+                "Paused. Press Resume to share again."
             }
         case .connecting:
             "Waiting for the phone to take an address."
@@ -202,12 +202,7 @@ struct SharePanel: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
-                Button(connectLabel) { controller.connect() }
-                    .disabled(!canConnect)
-
-                Button("Disconnect") { controller.disconnect() }
-                    .disabled(!canDisconnect)
-
+                Button(primaryActionLabel) { controller.toggleSharing() }
                 Spacer(minLength: 0)
             }
         }
@@ -215,22 +210,19 @@ struct SharePanel: View {
         .padding(.vertical, 12)
     }
 
-    // Exactly one of these is ever active: you can only start a link that is
-    // down, or stop one that is up. Both stay visible so the panel does not
-    // reflow as state changes.
-    private var canConnect: Bool {
-        controller.state.link.interface != nil && !controller.state.link.provisioned
-    }
-
-    private var canDisconnect: Bool {
-        controller.state.link.provisioned
-    }
-
-    /// In Automatic mode a phone connects on its own, so the button only exists
-    /// to override a manual disconnect or retry a stalled link - "Force"
-    /// describes that. In On demand it is the normal way to start sharing.
-    private var connectLabel: String {
-        controller.state.mode == .automatic ? "Force Connect" : "Connect"
+    /// One control, always live. It moves desired state rather than acting on
+    /// the link directly, so it is meaningful even with no phone plugged in -
+    /// pausing with nothing attached means the next phone will not be shared.
+    ///
+    /// Automatic reads Pause/Resume: the mode is the default, so the button
+    /// only ever holds it off or lets it run again. On demand has no default to
+    /// fall back on, so it is an explicit Connect/Disconnect.
+    private var primaryActionLabel: String {
+        let on = controller.state.linkWanted
+        switch controller.state.mode {
+        case .automatic: return on ? "Pause" : "Resume"
+        case .onDemand: return on ? "Disconnect" : "Connect"
+        }
     }
 
     private var modeBinding: Binding<SharingMode> {
