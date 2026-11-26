@@ -2,19 +2,66 @@ import SwiftUI
 
 /// The status item. Symbol choice is the primary signal: a glance should
 /// answer "is my iPhone online?" without opening the panel.
+///
+/// Only two symbols are ever used - `network` and `network.slash` - and both
+/// measure exactly 19pt wide. Because the width never changes, the status item
+/// never resizes and neighbouring menu bar items never get shoved sideways.
+/// The fixed frame is kept as a guarantee rather than relying on the metrics
+/// of whatever symbol is chosen later.
 struct MenuBarLabel: View {
     let state: ShareState
 
+    /// Wider than both symbols at this size (~21pt) so neither is clipped, and
+    /// identical for every state so the status item width is constant.
+    private static let slotWidth: CGFloat = 24
+
+    /// A touch larger and heavier than the default symbol rendering, which read
+    /// as too faint against the menu bar. Semibold rather than bold: at 17pt the
+    /// bold globe's grid fills in and stops reading as a globe.
+    private static let symbolSize: CGFloat = 17
+    private static let symbolWeight: Font.Weight = .semibold
+
     var body: some View {
-        Image(systemName: symbol).symbolRenderingMode(.hierarchical)
+        Image(systemName: symbol)
+            .font(.system(size: Self.symbolSize, weight: Self.symbolWeight))
+            .symbolRenderingMode(.hierarchical)
+            .frame(width: Self.slotWidth)
+            .modifier(BreathingEffect(active: state.phase == .connecting))
+            .accessibilityLabel(accessibilityText)
     }
 
     private var symbol: String {
         switch state.phase {
-        case .noPhone: "iphone.slash"
-        case .notSharing: "iphone"
-        case .connecting: "iphone.radiowaves.left.and.right"
-        case .connected: "iphone.radiowaves.left.and.right"
+        case .noPhone, .notSharing: "network.slash"
+        case .connecting, .connected: "network"
+        }
+    }
+
+    private var accessibilityText: String {
+        switch state.phase {
+        case .noPhone: "No iPhone connected"
+        case .notSharing: "Not sharing"
+        case .connecting: "Connecting"
+        case .connected: "Sharing internet"
+        }
+    }
+}
+
+/// A slow opacity breathe while a connection is being established. Uses
+/// `.breathe` where available (macOS 15+) and falls back to `.pulse` on older
+/// systems, so the minimum deployment target stays at 14.
+private struct BreathingEffect: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if active {
+            if #available(macOS 15.0, *) {
+                content.symbolEffect(.breathe, options: .repeating, isActive: true)
+            } else {
+                content.symbolEffect(.pulse, options: .repeating, isActive: true)
+            }
+        } else {
+            content
         }
     }
 }
