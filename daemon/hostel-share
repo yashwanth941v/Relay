@@ -1,0 +1,214 @@
+#!/bin/bash
+# Share the Mac's existing internet connection (Wi-Fi / VPN / WARP) with an
+# iPhone connected over USB, without using macOS Internet Sharing.
+#
+# Why this exists: macOS refuses to share an 802.1X (WPA2/WPA3 Enterprise)
+# connection, and it cannot rebroadcast Wi-Fi over the same radio. This sets up
+# a small NAT gateway over the USB link instead.
+#
+# Driven by the HostelShare menu bar app through /usr/local/var/hostelshare:
+#
+#   session     <pid> of the running app; absent/not-running => sharing is OFF
+#   state.json  {"mode":"automatic|onDemand","override":"none|on|off"}
+#
+# Everything is derived from those two files on every run, so there are no
+# transient markers to race against:
+#
+#   app not running      -> DOWN
+#   override == "off"    -> DOWN
+#   override == "on"     -> UP
+#   override == "none"   -> mode == automatic ? UP : DOWN
+#
+# macOS ships bash 3.2 - no associative arrays, no ${var,,}.
+set -uo pipefail
+
+NETWORK=192.168.2.0
+GATEWAY=192.168.2.1
+FIRST=192.168.2.2
+LAST=192.168.2.20
+PF_ANCHOR=/etc/pf.anchors/hostelshare
+BOOTPD=/etc/bootpd.plist
+CFG_DIR=/usr/local/var/hostelshare
+
+# --- session liveness -----------------------------------------------------
+# The app writes its PID on launch and removes the file on quit. A crashed app
+# leaves a stale PID, which kill -0 correctly reports as dead.
+SESSION_PID=""
+[ -f "$CFG_DIR/session" ] && SESSION_PID=$(tr -dc '0-9' < "$CFG_DIR/session" 2>/dev/null)
+APP_ALIVE=0
+if [ -n "$SESSION_PID" ] && /bin/kill -0 "$SESSION_PID" 2>/dev/null; then
+    APP_ALIVE=1
+fi
+
+# --- desired state --------------------------------------------------------
+MODE=automatic
+OVERRIDE=none
+if [ -f "$CFG_DIR/state.json" ]; then
+    grep -q '"mode"[[:space:]]*:[[:space:]]*"onDemand"' "$CFG_DIR/state.json" && MODE=onDemand
+    grep -q '"override"[[:space:]]*:[[:space:]]*"on"'  "$CFG_DIR/state.json" && OVERRIDE=on
+    grep -q '"override"[[:space:]]*:[[:space:]]*"off"' "$CFG_DIR/state.json" && OVERRIDE=off
+fi
+
+# --- interface survey (single subprocess) ---------------------------------
+IFCONF=$(/sbin/ifconfig) || exit 0
+
+# Interfaces that are never the iPhone USB data link. anri* is Apple's Network
+# Relay interface (iPhone Mirroring / Xcode), which appears and disappears with
+# the phone but carries no tethering traffic.
+skip_re='^(lo0|gif0|stf0|en0|en1|en2|en3|en4|bridge0|ap1|awdl0|llw0|nan0|anpi[0-9]+|utun[0-9]+|anri[0-9]+)$'
+
+order=""
+active_list=""
+gw_list=""
+v4_list=""
+cur=""
+while IFS= read -r line; do
+    if [[ $line =~ ^([A-Za-z0-9]+):\ flags ]]; then
+        cur="${BASH_REMATCH[1]}"
+        order="$order$cur"$'\n'
+    elif [ -n "$cur" ]; then
+        [[ $line == *'status: active'* ]] && { case $'\n'"$active_list" in *$'\n'"$cur"$'\n'*) ;; *) active_list="$active_list$cur"$'\n' ;; esac; }
+        if [[ $line =~ ^[[:space:]]*inet\ ([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)\  ]]; then
+            has4=${BASH_REMATCH[1]}
+            case $'\n'"$v4_list" in *$'\n'"$cur"$'\n'*) ;; *) v4_list="$v4_list$cur"$'\n' ;; esac
+            [ "$has4" = "$GATEWAY" ] && { case $'\n'"$gw_list" in *$'\n'"$cur"$'\n'*) ;; *) gw_list="$gw_list$cur"$'\n' ;; esac; }
+        fi
+    fi
+done <<< "$IFCONF"
+
+has() { case $'\n'"$1" in *$'\n'"$2"$'\n'*) return 0 ;; *) return 1 ;; esac; }
+
+USB_IF=""
+for dev in $order; do
+    [[ $dev =~ $skip_re ]] && continue
+    has "$active_list" "$dev" || continue
+    USB_IF=$dev
+    break
+done
+
+# Fully undo the link: drop the gateway address AND the NAT rules, so the phone
+# cannot route through this Mac even if it still holds a DHCP lease.
+teardown() {
+    for dev in $order; do
+        has "$gw_list" "$dev" || continue
+        /sbin/ifconfig "$dev" inet "$GATEWAY" -alias >/dev/null 2>&1 || true
+    done
+    if [ -s "$PF_ANCHOR" ]; then
+        : > "$PF_ANCHOR"
+        /sbin/pfctl -a com.apple.hostelshare -F all >/dev/null 2>&1 || true
+    fi
+}
+
+# --- decide ---------------------------------------------------------------
+SHOULD_SHARE=0
+if [ "$APP_ALIVE" = 1 ] && [ -n "$USB_IF" ]; then
+    case "$OVERRIDE" in
+        off) SHOULD_SHARE=0 ;;
+        on)  SHOULD_SHARE=1 ;;
+        *)   [ "$MODE" = automatic ] && SHOULD_SHARE=1 || SHOULD_SHARE=0 ;;
+    esac
+fi
+
+if [ "$SHOULD_SHARE" = 0 ]; then
+    teardown
+    exit 0
+fi
+
+# --- configure ------------------------------------------------------------
+expected_rules="nat on en0 from ${NETWORK}/24 to any -> (en0)"
+for dev in $order; do
+    [[ $dev =~ ^utun[0-9]+$ ]] || continue
+    has "$v4_list" "$dev" || continue
+    expected_rules="$expected_rules"$'\n'"nat on $dev from ${NETWORK}/24 to any -> ($dev)"
+done
+
+fwd=$(/usr/sbin/sysctl -n net.inet.ip.forwarding 2>/dev/null || echo 0)
+
+stale_gw=0
+for dev in $order; do
+    [ "$dev" = "$USB_IF" ] && continue
+    has "$gw_list" "$dev" && { stale_gw=1; break; }
+done
+
+plist_content=$(<"$BOOTPD") || plist_content=""
+
+# pf rewrites rules when printing them: it inserts the protocol family
+# ("nat on en0 inet from ...") and appends "round-robin". Normalise its output
+# to the shape generated above, or the comparison never matches and pf would be
+# reloaded on every single run.
+kernel_rules=$(/sbin/pfctl -a com.apple/hostelshare -sn 2>/dev/null \
+    | sed -e 's/ round-robin$//' \
+          -e 's/ nat on \([a-z0-9]*\) inet / nat on \1 /' \
+          -e '/^No ALTQ/d' -e '/^ALTQ/d' -e '/^$/d' \
+    | awk '/^nat on /{print}')
+pf_enabled=$(/sbin/pfctl -s info 2>/dev/null | awk '/^Status: Enabled/{print 1; exit}')
+
+# Fast path: everything already in place. Costs one ifconfig + two pfctl calls.
+if has "$gw_list" "$USB_IF" \
+   && [ "$stale_gw" = 0 ] \
+   && [[ $plist_content == *"<string>$USB_IF</string>"* ]] \
+   && [ "$kernel_rules" = "$expected_rules" ] \
+   && [ "$pf_enabled" = 1 ] \
+   && [ "$fwd" = 1 ]; then
+    exit 0
+fi
+
+for dev in $order; do
+    [ "$dev" = "$USB_IF" ] && continue
+    has "$gw_list" "$dev" || continue
+    /sbin/ifconfig "$dev" inet "$GATEWAY" -alias >/dev/null 2>&1 || true
+done
+
+if ! has "$gw_list" "$USB_IF"; then
+    /sbin/ifconfig "$USB_IF" "$GATEWAY" netmask 255.255.255.0 up
+fi
+
+if [[ $plist_content != *"<string>$USB_IF</string>"* ]]; then
+    cat > "$BOOTPD" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>bootp_enabled</key><false/>
+  <key>dhcp_enabled</key><array><string>$USB_IF</string></array>
+  <key>detect_other_dhcp_server</key><false/>
+  <key>netboot_enabled</key><false/>
+  <key>relay_enabled</key><false/>
+  <key>ignore_allow_deny</key><array><string>$USB_IF</string></array>
+  <key>use_server_config_for_dhcp_options</key><false/>
+  <key>Subnets</key>
+  <array>
+    <dict>
+      <key>name</key><string>usb-share</string>
+      <key>net_address</key><string>$NETWORK</string>
+      <key>net_mask</key><string>255.255.255.0</string>
+      <key>net_range</key><array><string>$FIRST</string><string>$LAST</string></array>
+      <key>allocate</key><true/>
+      <key>lease_min</key><integer>3600</integer>
+      <key>lease_max</key><integer>86400</integer>
+      <key>dhcp_router</key><string>$GATEWAY</string>
+      <key>dhcp_domain_name_server</key><array><string>1.1.1.1</string><string>8.8.8.8</string></array>
+    </dict>
+  </array>
+</dict>
+</plist>
+EOF
+fi
+
+if [ "$fwd" != 1 ]; then
+    /usr/sbin/sysctl -w net.inet.ip.forwarding=1 >/dev/null
+fi
+grep -q '^net.inet.ip.forwarding=1$' /etc/sysctl.conf 2>/dev/null || \
+    echo 'net.inet.ip.forwarding=1' >> /etc/sysctl.conf
+
+if [ "$kernel_rules" != "$expected_rules" ]; then
+    printf '%s\n' "$expected_rules" > "$PF_ANCHOR"
+    /sbin/pfctl -e >/dev/null 2>&1 || true
+    /sbin/pfctl -a com.apple/hostelshare -f "$PF_ANCHOR" >/dev/null 2>&1 || true
+fi
+
+# DHCP is served by Apple's socket-activated job (com.apple.bootpd), which reads
+# /etc/bootpd.plist and spawns only when a DHCP packet arrives. Do NOT start
+# bootpd manually: launchd owns UDP/67 and a second instance loses the port.
+
+exit 0

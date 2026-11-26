@@ -1,0 +1,12 @@
+# macOS 27 / Swift 6.4 / bash 3.2 (no associative arrays)
+port 8420
+
+# Build output
+build/
+*.app
+.DS_Store
+xcuserdata/
+*.xcuserstate
+
+# Local state
+*.log

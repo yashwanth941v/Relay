@@ -1,0 +1,228 @@
+import SwiftUI
+
+/// The status item. Symbol choice is the primary signal: a glance should
+/// answer "is my iPhone online?" without opening the panel.
+struct MenuBarLabel: View {
+    let state: ShareState
+
+    var body: some View {
+        Image(systemName: symbol).symbolRenderingMode(.hierarchical)
+    }
+
+    private var symbol: String {
+        switch state.phase {
+        case .noPhone: "iphone.slash"
+        case .notSharing: "iphone"
+        case .connecting: "iphone.radiowaves.left.and.right"
+        case .connected: "iphone.radiowaves.left.and.right"
+        }
+    }
+}
+
+struct SharePanel: View {
+    @Bindable var controller: ShareController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider()
+            detail
+            Divider()
+            controls
+            Divider()
+            footer
+        }
+        .frame(width: 330)
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Image(systemName: headerSymbol)
+                .font(.system(size: 24))
+                .foregroundStyle(headerTint)
+                .symbolRenderingMode(.hierarchical)
+                .frame(width: 30)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(headline).font(.headline)
+                Text(subhead)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    // Device names are user-visible text, not data: let them
+                    // wrap rather than truncate mid-word.
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var headerSymbol: String {
+        switch controller.state.phase {
+        case .noPhone: "iphone.slash"
+        case .notSharing: "pause.circle"
+        case .connecting: "arrow.triangle.2.circlepath"
+        case .connected: "checkmark.circle.fill"
+        }
+    }
+
+    private var headerTint: Color {
+        switch controller.state.phase {
+        case .connected: .green
+        case .connecting: .orange
+        case .notSharing, .noPhone: .secondary
+        }
+    }
+
+    private var headline: String {
+        switch controller.state.phase {
+        case .noPhone: "No iPhone connected"
+        case .notSharing: "Not sharing"
+        case .connecting: "Connecting…"
+        case .connected: "Sharing internet"
+        }
+    }
+
+    private var subhead: String {
+        switch controller.state.phase {
+        case .noPhone:
+            "Connect an iPhone with a USB cable."
+        case .notSharing:
+            if controller.state.mode == .onDemand {
+                "On demand. Press Connect to share."
+            } else {
+                "Disconnected. Press Connect to share."
+            }
+        case .connecting:
+            "Waiting for the phone to take an address."
+        case .connected:
+            deviceSummary
+        }
+    }
+
+    /// The connected device is more useful here than a status sentence that
+    /// keeps changing shape while traffic fluctuates.
+    private var deviceSummary: String {
+        let devices = controller.state.link.devices
+        switch devices.count {
+        case 0:
+            return "Waiting for the phone to take an address."
+        case 1:
+            return devices[0].name
+        default:
+            return "\(devices.count) devices connected"
+        }
+    }
+
+    // MARK: Detail
+
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let device = controller.state.link.devices.first {
+                row("iPhone IP", device.ip)
+            }
+            row("Interface", controller.state.link.interface ?? "—")
+            row("Mode", controller.state.mode == .automatic ? "Automatic" : "On demand")
+            row("Data", dataText)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private var dataText: String {
+        let link = controller.state.link
+        guard link.interface != nil else { return "—" }
+        let rx = ByteCountFormatter.string(fromByteCount: Int64(link.rxBytes), countStyle: .binary)
+        let tx = ByteCountFormatter.string(fromByteCount: Int64(link.txBytes), countStyle: .binary)
+        return "\(rx) down · \(tx) up"
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            Text(label).foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Text(value)
+                .monospacedDigit()
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .font(.callout)
+    }
+
+    // MARK: Controls
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Connection", selection: modeBinding) {
+                Text("Automatic").tag(SharingMode.automatic)
+                Text("On demand").tag(SharingMode.onDemand)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            Text(modeExplanation)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Button("Connect") { controller.connect() }
+                    .disabled(controller.state.link.interface == nil)
+
+                Button("Disconnect") { controller.disconnect() }
+                    .disabled(!controller.state.link.provisioned)
+
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    private var modeBinding: Binding<SharingMode> {
+        Binding(get: { controller.state.mode }, set: { controller.setMode($0) })
+    }
+
+    private var modeExplanation: String {
+        switch controller.state.mode {
+        case .automatic:
+            "Shares with any iPhone you plug in. Turn off Wi-Fi and mobile data on the phone."
+        case .onDemand:
+            "Nothing is shared until you press Connect — useful when you only want to charge."
+        }
+    }
+
+    // MARK: Footer
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Open at login", isOn: loginBinding)
+                .toggleStyle(.checkbox)
+                .font(.callout)
+
+            HStack(spacing: 8) {
+                Text("Quitting stops sharing")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button("Quit") {
+                    NSApplication.shared.terminate(nil)
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private var loginBinding: Binding<Bool> {
+        Binding(get: { LoginItem.isEnabled }, set: { LoginItem.setEnabled($0) })
+    }
+}

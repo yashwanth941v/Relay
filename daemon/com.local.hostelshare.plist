@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.local.hostelshare</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/hostel-share</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+
+  <!--
+    Event driven: the menu bar app writes desired state into this directory, so
+    launchd reconciles the moment the user clicks Connect / Disconnect / Quit.
+    There is no fast polling timer.
+  -->
+  <key>WatchPaths</key>
+  <array>
+    <string>/usr/local/var/hostelshare/</string>
+  </array>
+
+  <!--
+    Safety net for what WatchPaths cannot see: the app crashing or being force
+    killed leaves a stale session file, so re-check periodically and tear the
+    link down when the PID is gone. The script is fully state-derived, so a run
+    that changes nothing exits in about a millisecond.
+  -->
+  <key>StartInterval</key>
+  <integer>30</integer>
+
+  <key>ThrottleInterval</key>
+  <integer>1</integer>
+  <key>AbandonProcessGroup</key>
+  <true/>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+</dict>
+</plist>
