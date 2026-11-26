@@ -166,11 +166,12 @@ nonisolated enum StatusReader {
     /// Leases filtered to addresses that actually answer. Probed in parallel so
     /// the whole check costs about one timeout rather than N of them.
     ///
-    /// The DHCP hostname is not a display name: iOS sends a sanitised,
-    /// 16-character hostname with spaces and punctuation stripped, so
-    /// "Alex's iPhone" arrives as "AlexsiPhone". Bluetooth keeps the real name,
-    /// but it lists every paired device rather than the connected one, so a name
-    /// is only borrowed when it actually corresponds to this lease.
+    /// The name shown is the DHCP hostname the device reported for itself. That
+    /// is deliberately not "prettied up" elsewhere: iOS sends a sanitised,
+    /// 16-character version with spaces and punctuation stripped, and any
+    /// attempt to recover the real name (Bluetooth pairing records, lockdown)
+    /// describes devices that are paired rather than the one actually
+    /// connected - which mislabels a stranger's phone.
     private static func readLiveDevices() -> [LeasedDevice] {
         let leased = readLeases()
         guard !leased.isEmpty else { return [] }
@@ -185,78 +186,7 @@ nonisolated enum StatusReader {
             lock.unlock()
         }
 
-        let live = zip(leased, alive).filter { $0.1 }.map { $0.0 }
-        guard !live.isEmpty else { return [] }
-
-        let pairedNames = pairedIPhoneNames()
-        return live.map { device in
-            var copy = device
-            if let better = pairedNames.first(where: { corresponds($0, toLease: device.name) }) {
-                copy.name = better
-            }
-            return copy
-        }
-    }
-
-    /// True when a Bluetooth name plausibly describes the same device as this
-    /// DHCP hostname.
-    ///
-    /// The DHCP name is the device name with spaces and punctuation removed and
-    /// truncated to 16 characters, so it survives as a subsequence of the real
-    /// name: "Yashwanth's iPhone 17" -> "yashwaniphone17".
-    ///
-    /// Without this check the lookup returned whichever iPhone Bluetooth listed
-    /// first, which mislabelled a different phone with the wrong person's name.
-    private static func corresponds(_ bluetoothName: String, toLease leaseName: String) -> Bool {
-        let short = normalized(leaseName)
-        let long = normalized(bluetoothName)
-        guard !short.isEmpty, !long.isEmpty else { return false }
-
-        var cursor = long.startIndex
-        for character in short {
-            guard let found = long[cursor...].firstIndex(of: character) else { return false }
-            cursor = long.index(after: found)
-        }
-        return true
-    }
-
-    private static func normalized(_ value: String) -> String {
-        String(value.lowercased().filter { $0.isLetter || $0.isNumber })
-    }
-
-    /// The real names of every iPhone Bluetooth knows about, which preserve
-    /// spacing and punctuation. Returns all of them, not just the first, because
-    /// Bluetooth lists paired devices rather than the one currently connected -
-    /// the caller matches each name against the actual lease.
-    private static func pairedIPhoneNames() -> [String] {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
-        task.arguments = ["SPBluetoothDataType"]
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = FileHandle.nullDevice
-
-        do {
-            try task.run()
-        } catch {
-            return []
-        }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
-
-        guard let text = String(data: data, encoding: .utf8) else { return [] }
-
-        // Device names are indented and end with ':'; the following line is
-        // their "Address:" entry.
-        var names: [String] = []
-        for rawLine in text.split(separator: "\n") {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            guard line.hasSuffix(":"), line.contains("iPhone") else { continue }
-            // Drop the trailing colon; keep apostrophes and spacing intact.
-            let name = String(line.dropLast()).trimmingCharacters(in: .whitespaces)
-            if !name.isEmpty { names.append(name) }
-        }
-        return names
+        return zip(leased, alive).filter { $0.1 }.map { $0.0 }
     }
 
     /// Non-blocking connect. An open port or a refusal both mean the host

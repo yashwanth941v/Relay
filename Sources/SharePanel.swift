@@ -137,13 +137,19 @@ struct SharePanel: View {
 
     /// The connected device is more useful here than a status sentence that
     /// keeps changing shape while traffic fluctuates.
+    ///
+    /// The string is the hostname the device reported over DHCP, which is why a
+    /// phone called "Yashwanth's iPhone 17" appears as "YashwaniPhone17": iOS
+    /// strips spaces and punctuation and truncates to 16 characters before
+    /// sending it. Left as-is rather than prettified, because every source of a
+    /// "nicer" name describes paired devices rather than the one connected.
     private var deviceSummary: String {
         let devices = controller.state.link.devices
         switch devices.count {
         case 0:
             return "Waiting for the phone to take an address."
         case 1:
-            return devices[0].name
+            return "Hostname: \(devices[0].name)"
         default:
             return "\(devices.count) devices connected"
         }
