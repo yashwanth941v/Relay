@@ -209,10 +209,30 @@ final class ShareController {
 
         let moved = state.smoothedDownPerSecond + state.smoothedUpPerSecond > 0
 
+        let interfaceChanged = snapshot.interface != lastSnapshot.interface
+
         state.link = snapshot
         state.trafficFlowing = snapshot.provisioned && moved
         lastSnapshot = snapshot
         lastSampleTime = now
+
+        // Launchd wakes the daemon for writes into the state directory, plus a
+        // 30-second watchdog. Plugging a phone in touches no files, so without
+        // this the link could sit down for up to 30s waiting for the watchdog -
+        // which is why pressing Pause/Resume felt faster: that writes a file.
+        // Nudging on an interface change makes plugging in immediate.
+        if interfaceChanged {
+            nudgeDaemon()
+        }
+    }
+
+    /// Touch a file in the watched directory to wake the LaunchDaemon now.
+    /// Deliberately not `state.json`: this is a notification, not a change of
+    /// intent, and rewriting intent here could race with a button press.
+    private func nudgeDaemon() {
+        let nonce = String(Int(Date().timeIntervalSince1970 * 1000))
+        try? Data(nonce.utf8)
+            .write(to: directory.appendingPathComponent("nudge"), options: .atomic)
     }
 
     // MARK: - User intents

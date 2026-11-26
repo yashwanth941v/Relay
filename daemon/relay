@@ -32,6 +32,31 @@ BOOTPD=/etc/bootpd.plist
 CFG_DIR=/usr/local/var/relay
 PF_ANCHOR_NAME=com.apple.relay
 
+# --- converge loop --------------------------------------------------------
+# launchd drops WatchPaths events that arrive while this job is already
+# running. Pressing Pause/Resume several times in quick succession therefore
+# used to leave the daemon acting on a stale state until the 30s watchdog
+# fired, which looked like "it connects, but slowly". Hashing the inputs lets
+# a run notice that the world moved underneath it and reconcile again at once.
+inputs_hash() {
+    { /bin/cat "$CFG_DIR/state.json" 2>/dev/null
+      /bin/cat "$CFG_DIR/session" 2>/dev/null
+      /sbin/ifconfig -l
+    } | /usr/bin/shasum | /usr/bin/awk '{print $1}'
+}
+
+CONVERGE_ROUND=${RELAY_CONVERGE_ROUND:-0}
+INPUTS_AT_START=$(inputs_hash)
+
+# Every exit goes through here so a changed input cannot be missed.
+finish() {
+    if [ "$CONVERGE_ROUND" -lt 3 ] && [ "$(inputs_hash)" != "$INPUTS_AT_START" ]; then
+        export RELAY_CONVERGE_ROUND=$((CONVERGE_ROUND + 1))
+        exec /bin/bash "$0"
+    fi
+    exit 0
+}
+
 # --- session liveness -----------------------------------------------------
 # The app writes its PID on launch and removes the file on quit. A crashed app
 # leaves a stale PID, which kill -0 correctly reports as dead.
@@ -130,9 +155,8 @@ fi
 
 if [ "$SHOULD_SHARE" = 0 ]; then
     teardown
-    exit 0
+    finish
 fi
-
 # --- configure ------------------------------------------------------------
 expected_rules=""
 for dev in $uplink_list; do
@@ -168,7 +192,7 @@ if has "$gw_list" "$USB_IF" \
    && [ "$kernel_rules" = "$expected_rules" ] \
    && [ "$pf_enabled" = 1 ] \
    && [ "$fwd" = 1 ]; then
-    exit 0
+    finish
 fi
 
 for dev in $order; do
@@ -229,4 +253,4 @@ fi
 # /etc/bootpd.plist and spawns only when a DHCP packet arrives. Do NOT start
 # bootpd manually: launchd owns UDP/67 and a second instance loses the port.
 
-exit 0
+finish
