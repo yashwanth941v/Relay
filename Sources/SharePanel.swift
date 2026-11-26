@@ -32,11 +32,12 @@ struct MenuBarLabel: View {
             .accessibilityLabel(accessibilityText)
     }
 
+    /// The glyph only loses its slash once the phone actually has internet, so
+    /// a glance says "ready" only when it is true. Connecting keeps the slash:
+    /// the link exists but the phone has not taken an address yet, which is not
+    /// the same as being online.
     private var symbol: String {
-        switch state.phase {
-        case .noPhone, .notSharing: "network.slash"
-        case .connecting, .connected: "network"
-        }
+        state.phase == .connected ? "network" : "network.slash"
     }
 
     private var accessibilityText: String {
@@ -121,17 +122,19 @@ struct SharePanel: View {
     private var subhead: String {
         switch controller.state.phase {
         case .noPhone:
-            "Connect an iPhone with a USB cable."
+            // Reachable with no phone regardless of mode, since `phase` tests
+            // the interface first - so this already covers On demand with
+            // nothing attached, where Connect is disabled.
+            return "Connect an iPhone with a USB cable."
         case .notSharing:
             if controller.state.mode == .onDemand {
-                "On demand. Press Connect to share."
-            } else {
-                "Paused. Press Resume to share again."
+                return "On demand. Press Connect to share."
             }
+            return "Paused. Press Resume to share again."
         case .connecting:
-            "Waiting for the phone to take an address."
+            return "Waiting for the phone to take an address."
         case .connected:
-            deviceSummary
+            return deviceSummary
         }
     }
 
@@ -209,6 +212,7 @@ struct SharePanel: View {
 
             HStack(spacing: 8) {
                 Button(primaryActionLabel) { controller.toggleSharing() }
+                    .disabled(isPrimaryActionDisabled)
                 Spacer(minLength: 0)
             }
         }
@@ -216,9 +220,25 @@ struct SharePanel: View {
         .padding(.vertical, 12)
     }
 
-    /// One control, always live. It moves desired state rather than acting on
-    /// the link directly, so it is meaningful even with no phone plugged in -
-    /// pausing with nothing attached means the next phone will not be shared.
+    /// Disabled only when the action could not possibly do anything *and* would
+    /// not leave the app in a state the user can undo.
+    ///
+    /// - Connect (On demand, nothing attached): the daemon requires a USB
+    ///   interface, so pressing it would silently do nothing. Disabled.
+    /// - Resume (Automatic, paused, nothing attached): deliberately left
+    ///   enabled. It is the only way out of a pause taken while a phone was
+    ///   plugged in; disabling it would strand the user with no phone attached
+    ///   and no way to resume until they plug one back in.
+    /// - Disconnect and Pause stay live regardless: they only take the link
+    ///   down, which is always possible.
+    private var isPrimaryActionDisabled: Bool {
+        controller.state.mode == .onDemand
+            && !controller.state.linkWanted
+            && controller.state.link.interface == nil
+    }
+
+    /// One control whose wording follows the mode. It moves desired state
+    /// rather than acting on the link directly.
     ///
     /// Automatic reads Pause/Resume: the mode is the default, so the button
     /// only ever holds it off or lets it run again. On demand has no default to
@@ -238,9 +258,13 @@ struct SharePanel: View {
     private var modeExplanation: String {
         switch controller.state.mode {
         case .automatic:
-            "Shares with any iPhone you plug in. Turn off Wi-Fi and mobile data on the phone."
+            return "Shares with any iPhone you plug in. Turn off Wi-Fi and mobile data on the phone."
         case .onDemand:
-            "Nothing is shared until you press Connect — useful when you only want to charge."
+            // Only mention pressing Connect when that is actually possible.
+            if controller.state.link.interface == nil {
+                return "Nothing is shared until you connect an iPhone and press Connect."
+            }
+            return "Nothing is shared until you press Connect — useful when you only want to charge."
         }
     }
 
