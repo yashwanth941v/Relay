@@ -4,10 +4,13 @@ import SwiftUI
 /// answer "is my iPhone online?" without opening the panel.
 ///
 /// Only two symbols are ever used - `network` and `network.slash` - and both
-/// measure exactly 19pt wide. Because the width never changes, the status item
-/// never resizes and neighbouring menu bar items never get shoved sideways.
-/// The fixed frame is kept as a guarantee rather than relying on the metrics
-/// of whatever symbol is chosen later.
+/// measure exactly 19pt wide, so the status item width can never change and
+/// neighbouring menu bar items never get shoved sideways.
+///
+/// No animation here on purpose: a MenuBarExtra label is rendered as a single
+/// static image, so neither `withAnimation`, `.contentTransition(.symbolEffect)`
+/// nor `.symbolEffect(.breathe)` has any visible effect (all three were tried
+/// and produced no change on screen). The slash toggles in one step.
 struct MenuBarLabel: View {
     let state: ShareState
 
@@ -17,7 +20,7 @@ struct MenuBarLabel: View {
 
     /// A touch larger and heavier than the default symbol rendering, which read
     /// as too faint against the menu bar. Semibold rather than bold: at 17pt the
-    /// bold globe's grid fills in and stops reading as a globe.
+    /// bold globe's grid fills in and stops looking like a globe.
     private static let symbolSize: CGFloat = 17
     private static let symbolWeight: Font.Weight = .semibold
 
@@ -26,7 +29,6 @@ struct MenuBarLabel: View {
             .font(.system(size: Self.symbolSize, weight: Self.symbolWeight))
             .symbolRenderingMode(.hierarchical)
             .frame(width: Self.slotWidth)
-            .modifier(BreathingEffect(active: state.phase == .connecting))
             .accessibilityLabel(accessibilityText)
     }
 
@@ -43,25 +45,6 @@ struct MenuBarLabel: View {
         case .notSharing: "Not sharing"
         case .connecting: "Connecting"
         case .connected: "Sharing internet"
-        }
-    }
-}
-
-/// A slow opacity breathe while a connection is being established. Uses
-/// `.breathe` where available (macOS 15+) and falls back to `.pulse` on older
-/// systems, so the minimum deployment target stays at 14.
-private struct BreathingEffect: ViewModifier {
-    let active: Bool
-
-    func body(content: Content) -> some View {
-        if active {
-            if #available(macOS 15.0, *) {
-                content.symbolEffect(.breathe, options: .repeating, isActive: true)
-            } else {
-                content.symbolEffect(.pulse, options: .repeating, isActive: true)
-            }
-        } else {
-            content
         }
     }
 }
