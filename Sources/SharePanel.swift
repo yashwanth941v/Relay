@@ -46,8 +46,8 @@ struct MenuBarLabel: View {
         case .notSharing: "Not sharing"
         case .connecting: "Connecting"
         case .connected: "Sharing internet"
-        case .degraded: "Connected but not routing"
-        case .loop: "Not needed, using your phone's hotspot"
+        case .degraded: "Phone has no internet"
+        case .loop: "Not needed"
         }
     }
 }
@@ -58,8 +58,12 @@ struct SharePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            Divider()
-            detail
+            // Only shown when there is a link to describe. Two rows of dashes
+            // in the idle states is furniture pretending to be information.
+            if controller.state.link.interface != nil {
+                Divider()
+                detail
+            }
             Divider()
             controls
             Divider()
@@ -80,13 +84,18 @@ struct SharePanel: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(headline).font(.headline)
-                Text(subhead)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    // Device names are user-visible text, not data: let them
-                    // wrap rather than truncate mid-word.
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                // Omitted entirely rather than shown as an empty line, so states
+                // with nothing to add keep the header compact instead of leaving
+                // a blank gap below the headline.
+                if !subhead.isEmpty {
+                    Text(subhead)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        // Device names are user-visible text, not data: let them
+                        // wrap rather than truncate mid-word.
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -115,14 +124,21 @@ struct SharePanel: View {
         }
     }
 
+    // Copy rules for the whole panel: the headline says what is happening, the
+    // subhead says what to do (or names the device). Never both saying the same
+    // thing - "Paused / Press Resume" not "Paused / Paused. Press Resume to
+    // share again." A subhead may be empty when the headline is the whole story.
+
     private var headline: String {
         switch controller.state.phase {
         case .noPhone: "No iPhone connected"
         case .notSharing: controller.state.isPaused ? "Paused" : "Not sharing"
         case .connecting: "Connecting…"
+        // Plain words, no jargon: "routing" is meaningless outside this file.
+        // Naming the phone also stops it reading as the Mac being offline.
         case .connected: "Sharing internet"
-        case .degraded: "Not routing yet"
-        case .loop: "Not needed right now"
+        case .degraded: "Phone has no internet"
+        case .loop: "Not needed"
         }
     }
 
@@ -132,38 +148,30 @@ struct SharePanel: View {
             // Reachable with no phone regardless of mode, since `phase` tests
             // the interface first - so this already covers On demand with
             // nothing attached, where Connect is disabled.
-            return "Connect an iPhone with a USB cable."
+            return "Connect one with a USB cable."
         case .notSharing:
-            if controller.state.mode == .onDemand {
-                return "On demand. Press Connect to share."
-            }
-            return "Paused. Press Resume to share again."
+            // The headline already says paused/not sharing, so this only needs
+            // the action, and only for the mode that has one.
+            return controller.state.mode == .onDemand
+                ? "Press Connect to share."
+                : "Press Resume to share."
         case .connecting:
-            // Provisioned with no verdict yet means the daemon is mid-check, not
-            // that the phone is still waiting for an address. Distinguish them
-            // so a slow first check does not look like a stuck connection.
-            return controller.state.link.provisioned
-                ? "Checking the connection…"
-                : "Waiting for the phone to take an address."
+            // Transient. The headline carries it; a second line would only
+            // restate it, and the panel would jump height as it appears.
+            return ""
         case .connected:
             return deviceSummary
         case .degraded:
-            // Address is in place but the daemon's probe says nothing gets out.
-            // Saying "connected" here is exactly the lie that hid the NAT bug.
-            return "Phone has an address but no internet through the Mac."
+            // The headline already names the problem, so say what still works
+            // and what is worth trying. Repeating "phone has no internet" here
+            // would waste the second line.
+            return "Replug the cable, or check the Mac's connection."
         case .loop:
-            // Explain the reasoning, not just the outcome: "not needed" alone
-            // looks like the app gave up. The double data use is the useful part
-            // - that is what this is saving.
-            //
-            // Only On demand has an explicit Connect, so only mention it there.
-            // Automatic mode's button toggles Pause/Resume and never sets a
-            // force-on override, so telling an Automatic user to "Press Connect"
-            // would send them looking for a button that is not on screen.
-            if controller.state.mode == .onDemand {
-                return "The Mac is already online through this iPhone's hotspot, so relaying would loop traffic back through the same phone. Press Connect to force it."
-            }
-            return "The Mac is already online through this iPhone's hotspot, so relaying would loop traffic back through the same phone. Switch to On demand to force it."
+            // One short sentence naming the actual reason. No instruction: in
+            // On demand the button beside it already reads Force Connect, and in
+            // Automatic there is nothing to press, so telling the user to press
+            // something would send them looking for a control that is not there.
+            return "Mac is already online through this iPhone's hotspot."
         }
     }
 
@@ -179,7 +187,11 @@ struct SharePanel: View {
         let devices = controller.state.link.devices
         switch devices.count {
         case 0:
-            return "Waiting for the phone to take an address."
+            // Reached only in the instant between proving the link and the
+            // first device probe landing. The headline already says
+            // "Sharing internet", so a second line restating "waiting" would
+            // contradict it.
+            return ""
         case 1:
             return "Hostname: \(devices[0].name)"
         default:
@@ -191,7 +203,9 @@ struct SharePanel: View {
 
     private var detail: some View {
         VStack(alignment: .leading, spacing: 6) {
-            row("Interface", controller.state.link.interface ?? "—")
+            // No "Interface" row: it shows a kernel name like "en6", which means
+            // nothing outside this codebase and is the kind of internal detail
+            // that made the panel feel busier than it is.
             row("Download", rate(controller.state.smoothedDownPerSecond))
             row("Upload", rate(controller.state.smoothedUpPerSecond))
         }
@@ -202,8 +216,10 @@ struct SharePanel: View {
     /// A live rate, relative to the phone: download is what the Mac sends it.
     /// Rates rather than running totals, because a total only ever grows and
     /// says nothing about what is happening now.
+    ///
+    /// No nil-interface case: the detail block is only rendered when a link
+    /// exists, so there is no idle state to draw here.
     private func rate(_ bytesPerSecond: Double) -> String {
-        guard controller.state.link.interface != nil else { return "—" }
         guard bytesPerSecond > 1 else { return "0 KB/s" }
         let formatted = ByteCountFormatter.string(
             fromByteCount: Int64(bytesPerSecond), countStyle: .binary
@@ -289,16 +305,15 @@ struct SharePanel: View {
         Binding(get: { controller.state.mode }, set: { controller.setMode($0) })
     }
 
+    /// One line under the picker explaining what the mode does. Kept short: it
+    /// sits above a button that already names the action, so it only needs to
+    /// say what Automatic and On demand mean, not how to use them.
     private var modeExplanation: String {
         switch controller.state.mode {
         case .automatic:
-            return "Shares with any iPhone you plug in. Turn off Wi-Fi and mobile data on the phone."
+            return "Shares whenever an iPhone is plugged in."
         case .onDemand:
-            // Only mention pressing Connect when that is actually possible.
-            if controller.state.link.interface == nil {
-                return "Nothing is shared until you connect an iPhone and press Connect."
-            }
-            return "Nothing is shared until you press Connect — useful when you only want to charge."
+            return "Shares only when you press Connect."
         }
     }
 
