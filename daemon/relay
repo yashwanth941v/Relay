@@ -30,7 +30,13 @@ LAST=192.168.2.20
 PF_ANCHOR=/etc/pf.anchors/relay
 BOOTPD=/etc/bootpd.plist
 CFG_DIR=/usr/local/var/relay
-PF_ANCHOR_NAME=com.apple.relay
+# The separator is load-bearing. /etc/pf.conf has `nat-anchor "com.apple/*"`,
+# which evaluates only *slash* children of com.apple. A dot name such as
+# "com.apple.relay" is a separate top-level anchor and is never evaluated: the
+# rules load and `pfctl -sn` prints them, but the counters stay at 0 and nothing
+# is translated - so the phone's DNS and TCP handshakes leave but replies never
+# come back. Must stay `com.apple/relay`.
+PF_ANCHOR_NAME=com.apple/relay
 
 # --- converge loop --------------------------------------------------------
 # launchd drops WatchPaths events that arrive while this job is already
@@ -142,6 +148,14 @@ teardown() {
         /sbin/pfctl -a "$PF_ANCHOR_NAME" -F all >/dev/null 2>&1 || true
     fi
 }
+
+# Anchors left behind by earlier naming schemes. They are never evaluated (see
+# PF_ANCHOR_NAME above), so they do nothing useful, but a stale one pointing at
+# a since-deleted tunnel is exactly what made the app report "connected" while
+# the phone had no internet. Cheap to flush, so flush every run.
+for legacy_anchor in com.apple.relay com.apple.hostelshare com.apple.relaytest; do
+    /sbin/pfctl -a "$legacy_anchor" -F all >/dev/null 2>&1 || true
+done
 
 # --- decide ---------------------------------------------------------------
 SHOULD_SHARE=0
