@@ -40,10 +40,17 @@ PF_ANCHOR_NAME=com.apple/relay
 # Health beacon the app reads. "1 <epoch>" means the path was proven at that
 # time; anything else means the app must not claim the phone is online.
 STATUS_FILE=/usr/local/var/relay/health
-# Reachable-only-if-forwarding-works target. A bare TCP connect needs no DNS and
+# Reachable-only-if-forwarding-works targets. A bare TCP connect needs no DNS and
 # no TLS, so a failure means the network path is broken rather than a captive
 # portal or a slow resolver.
-PROBE_HOST=1.1.1.1
+#
+# Several independent anycast endpoints, not one. A single target is a single
+# sample: while testing, 1.1.1.1:443 passed four times in a row and
+# example.com:443 failed once, purely because one anycast edge was slow. One
+# failure used to write "0" and warn the user about a link that was fine, which
+# is worse than no indicator at all - it teaches them to ignore the warning.
+# Passing only ONE of these is enough to prove the phone has a way out.
+PROBE_TARGETS="1.1.1.1 1.0.0.1 8.8.8.8 9.9.9.9"
 PROBE_PORT=443
 
 # --- converge loop --------------------------------------------------------
@@ -144,6 +151,38 @@ done
 # Fallback so a transiently missing default route does not leave us with none.
 [ -n "$uplink_list" ] || uplink_list="en0"$'\n'
 
+# --- health helpers -------------------------------------------------------
+# Defined before `teardown` because teardown clears the beacon. Bash needs a
+# function defined before the line that calls it: when it lived further down,
+# teardown died with "write_status: command not found", the halt path aborted
+# mid-way, and a stale "1" was left behind claiming a healthy link that was
+# actually torn down.
+probe_path() {
+    # Success on ANY target proves the phone has a way out. Requiring all of them
+    # would fail on one slow anycast edge; requiring a specific one would fail
+    # whenever that provider has a bad day.
+    #
+    # -G is the CONNECT timeout; -w is only the idle timeout. Using -w alone does
+    # not bound a connect against a host that silently drops SYNs - it hung for
+    # 15s+ against a filtered address when tested, and would hang the daemon
+    # indefinitely on a network that filters the probe, leaving the beacon stale
+    # exactly when it matters. Both are set so neither phase can stall.
+    local target attempt
+    for attempt in 1 2; do
+        for target in $PROBE_TARGETS; do
+            /usr/bin/nc -z -G 2 -w 2 -s "$GATEWAY" "$target" "$PROBE_PORT" >/dev/null 2>&1 && return 0
+        done
+    done
+    return 1
+}
+
+write_status() {
+    # 1 = verified working, 0 = tried and failed. Published so the app never
+    # claims "Connected" on configuration alone; rewritten every run so a stale
+    # verdict cannot outlive the link.
+    printf '%s %s\n' "$1" "$(date +%s)" > "$STATUS_FILE" 2>/dev/null || true
+}
+
 # Fully undo the link: drop the gateway address AND the NAT rules, so the phone
 # cannot route through this Mac even if it still holds a DHCP lease.
 teardown() {
@@ -221,22 +260,8 @@ pf_enabled=$(/sbin/pfctl -s info 2>/dev/null | awk '/^Status: Enabled/{print 1; 
 # path through NAT to a public IP. Any single working uplink is enough.
 #
 # Status is written for the app to read, so the panel can never claim "Connected"
-# while the path is dead.
-probe_path() {
-    local dev
-    for dev in $uplink_list; do
-        /usr/bin/nc -z -w 4 -s "$GATEWAY" "$PROBE_HOST" "$PROBE_PORT" >/dev/null 2>&1 || continue
-        return 0
-    done
-    return 1
-}
-
-write_status() {
-    # 1 = verified working, 0 = broken. The app reads this to decide whether it
-    # may show "Connected"; it is rewritten on every run, so a stale "1" cannot
-    # outlive the link.
-    printf '%s %s\n' "$1" "$(date +%s)" > "$STATUS_FILE" 2>/dev/null || true
-}
+# while the path is dead. (probe_path and write_status are defined near the top,
+# above teardown, which also needs them.)
 
 # Fast path: configuration in place AND the path has just been proven. Checking
 # the probe first means a silently-broken-but-present rule set can never take

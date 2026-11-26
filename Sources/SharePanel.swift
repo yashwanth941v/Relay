@@ -135,7 +135,12 @@ struct SharePanel: View {
             }
             return "Paused. Press Resume to share again."
         case .connecting:
-            return "Waiting for the phone to take an address."
+            // Provisioned with no verdict yet means the daemon is mid-check, not
+            // that the phone is still waiting for an address. Distinguish them
+            // so a slow first check does not look like a stuck connection.
+            return controller.state.link.provisioned
+                ? "Checking the connection…"
+                : "Waiting for the phone to take an address."
         case .connected:
             return deviceSummary
         case .degraded:

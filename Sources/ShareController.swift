@@ -24,8 +24,24 @@ struct ShareState: Sendable {
     var trafficFlowing: Bool = false
 
     /// The daemon's own verdict on whether forwarded traffic actually works.
-    /// Defaults to false so the panel never claims success before it is proven.
-    var pathVerified: Bool = false
+    /// Defaults to `unknown` so the panel never claims success before it is
+    /// proven, and never claims failure before it has evidence.
+    var pathHealth: PathHealth = .unknown
+
+    /// What the daemon last managed to prove about the phone's path.
+    ///
+    /// Three states, not a Bool, because "no evidence" is not the same as
+    /// "evidence of failure". Collapsing them made the panel cry wolf whenever
+    /// the beacon was merely unreadable or not written yet, which teaches the
+    /// user to ignore a warning that is supposed to be trustworthy.
+    enum PathHealth: Sendable {
+        /// The daemon put a packet through the phone's path recently.
+        case verified
+        /// The daemon tried and could not get out. Actionable.
+        case failed
+        /// No fresh verdict: daemon mid-run, just plugged in, sharing off.
+        case unknown
+    }
 
     /// Throughput attributable to the phone, in bytes per second.
     ///
@@ -73,9 +89,14 @@ struct ShareState: Sendable {
         if override == .none && mode == .onDemand { return .notSharing }
         guard link.provisioned else { return .connecting }
         // Provisioned is necessary but not sufficient: the address can be in
-        // place while NAT translates nothing. Only report "connected" when the
-        // daemon's probe has actually put a packet through.
-        return pathVerified ? .connected : .degraded
+        // place while NAT translates nothing. Only report success when the
+        // daemon has actually put a packet through; only report failure when it
+        // has actually tried and failed. An absent beacon is not evidence.
+        switch pathHealth {
+        case .verified: return .connected
+        case .failed: return .degraded
+        case .unknown: return .connecting
+        }
     }
 }
 
@@ -227,7 +248,7 @@ final class ShareController {
 
         state.link = snapshot
         state.trafficFlowing = snapshot.provisioned && moved
-        state.pathVerified = Self.readVerification(from: healthURL)
+        state.pathHealth = Self.readHealth(from: healthURL)
         lastSnapshot = snapshot
         lastSampleTime = now
 
@@ -251,15 +272,28 @@ final class ShareController {
     }
 
     /// The daemon writes "1 <epoch>" once it has proven a packet can traverse
-    /// the phone's path. Treat it as false unless it is recent: a beacon left
-    /// over from an earlier session must not make the panel claim a healthy
-    /// link, and the daemon rewrites it every run anyway.
-    private static func readVerification(from url: URL) -> Bool {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
-        let parts = text.split(separator: " ")
-        guard parts.count >= 2, parts[0] == "1", let epoch = Double(parts[1]) else { return false }
-        // The watchdog runs every 30s; allow generous slack for a busy machine.
-        return Date().timeIntervalSince1970 - epoch < 120
+    /// the phone's path, and "0 <epoch>" when it tried and failed.
+    ///
+    /// Split on any whitespace rather than on spaces alone. The daemon ends the
+    /// file with a newline, and `split(separator: " ")` keeps it attached, so
+    /// `Double("1795724637\n")` is nil - that guard failed on every single read
+    /// and the panel reported "not routing" permanently while the phone was
+    /// fine. A false negative is still a wrong answer, and it trains the user to
+    /// ignore the indicator.
+    ///
+    /// A missing or old file yields `unknown`, never `failed`: not having a
+    /// verdict is not a verdict.
+    private static func readHealth(from url: URL) -> ShareState.PathHealth {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return .unknown }
+        let parts = text.split(whereSeparator: \.isWhitespace)
+        guard parts.count >= 2, let epoch = Double(parts[1]) else { return .unknown }
+        // The daemon runs every 30s; allow generous slack for a busy machine.
+        guard Date().timeIntervalSince1970 - epoch < 120 else { return .unknown }
+        switch parts[0] {
+        case "1": return .verified
+        case "0": return .failed
+        default: return .unknown
+        }
     }
 
     // MARK: - User intents
