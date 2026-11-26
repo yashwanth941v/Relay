@@ -257,6 +257,15 @@ struct SharePanel: View {
 
             HStack(spacing: 8) {
                 Button(primaryActionLabel) { controller.toggleSharing() }
+                    // Pill shape only, on the stock button style. No glass: a
+                    // menu bar popover is already a material layer, so glass
+                    // inside it would be two translucencies stacked. No custom
+                    // fill or border either - the system style already tracks
+                    // appearance, accent colour, focus ring and disabled state.
+                    //
+                    // Regular control size, not .large: .large is the toolbar
+                    // size and looks oversized at this panel's 330pt width.
+                    .buttonBorderShape(.capsule)
                     .disabled(isPrimaryActionDisabled)
                 Spacer(minLength: 0)
             }
