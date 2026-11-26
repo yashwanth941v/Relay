@@ -153,23 +153,24 @@ struct SharePanel: View {
 
     private var detail: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let device = controller.state.link.devices.first {
-                row("iPhone IP", device.ip)
-            }
             row("Interface", controller.state.link.interface ?? "—")
-            row("Mode", controller.state.mode == .automatic ? "Automatic" : "On demand")
-            row("Data", dataText)
+            row("Download", rate(controller.state.smoothedDownPerSecond))
+            row("Upload", rate(controller.state.smoothedUpPerSecond))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
     }
 
-    private var dataText: String {
-        let link = controller.state.link
-        guard link.interface != nil else { return "—" }
-        let rx = ByteCountFormatter.string(fromByteCount: Int64(link.rxBytes), countStyle: .binary)
-        let tx = ByteCountFormatter.string(fromByteCount: Int64(link.txBytes), countStyle: .binary)
-        return "\(rx) down · \(tx) up"
+    /// A live rate, relative to the phone: download is what the Mac sends it.
+    /// Rates rather than running totals, because a total only ever grows and
+    /// says nothing about what is happening now.
+    private func rate(_ bytesPerSecond: Double) -> String {
+        guard controller.state.link.interface != nil else { return "—" }
+        guard bytesPerSecond > 1 else { return "0 KB/s" }
+        let formatted = ByteCountFormatter.string(
+            fromByteCount: Int64(bytesPerSecond), countStyle: .binary
+        )
+        return "\(formatted)/s"
     }
 
     private func row(_ label: String, _ value: String) -> some View {

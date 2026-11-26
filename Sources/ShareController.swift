@@ -23,6 +23,18 @@ struct ShareState: Sendable {
     var override: ShareOverride = .none
     var trafficFlowing: Bool = false
 
+    /// Throughput attributable to the phone, in bytes per second.
+    ///
+    /// Direction is from the phone's point of view: `downPerSecond` is data the
+    /// phone received (which the Mac transmitted on `en6`), `upPerSecond` is
+    /// data the phone sent (which the Mac received).
+    var downPerSecond: Double = 0
+    var upPerSecond: Double = 0
+
+    /// Smoothed values, so a one-second dip does not make the number flicker.
+    var smoothedDownPerSecond: Double = 0
+    var smoothedUpPerSecond: Double = 0
+
     enum Phase: Sendable {
         case noPhone
         case notSharing
@@ -30,8 +42,20 @@ struct ShareState: Sendable {
         case connected
     }
 
-    /// True when the user has deliberately stopped sharing.
-    var manuallyOff: Bool { override == .off }
+    /// Whether the app is currently trying to keep the link up, whether or not
+    /// a phone has appeared yet. Matches the daemon's own decision, and drives
+    /// the single control's wording.
+    var linkWanted: Bool {
+        switch override {
+        case .on: true
+        case .off: false
+        case .none: mode == .automatic
+        }
+    }
+
+    /// Automatic mode, held down by the user. Distinct from On demand's idle
+    /// state: the mode still wants the link, the user does not.
+    var isPaused: Bool { mode == .automatic && !linkWanted }
 
     var phase: Phase {
         guard link.interface != nil else { return .noPhone }
@@ -55,6 +79,7 @@ final class ShareController {
     private(set) var state = ShareState()
 
     private var lastSnapshot = LinkSnapshot.empty
+    private var lastSampleTime: ContinuousClock.Instant?
     private var sampler: Task<Void, Never>?
 
     private let directory = URL(fileURLWithPath: "/usr/local/var/relay", isDirectory: true)
@@ -144,15 +169,50 @@ final class ShareController {
         var snapshot = current
         snapshot.devices = devices
 
+        // Rates come from the delta between samples, divided by the real
+        // elapsed time rather than the nominal one-second tick.
+        let now = ContinuousClock.now
+        let elapsed = lastSampleTime.map { now - $0 } ?? .zero
+
         let countersSane = snapshot.rxBytes >= lastSnapshot.rxBytes
             && snapshot.txBytes >= lastSnapshot.txBytes
-        let moved = countersSane
-            && (snapshot.rxBytes - lastSnapshot.rxBytes)
-             + (snapshot.txBytes - lastSnapshot.txBytes) > 0
+            && snapshot.interface == lastSnapshot.interface
+        let seconds = Double(elapsed.components.seconds)
+            + Double(elapsed.components.attoseconds) / 1e18
+
+        if !countersSane || !snapshot.provisioned {
+            // A replug renames the interface and resets its counters, so the
+            // previous totals are meaningless; drop the rates rather than
+            // reporting a spike from a bogus delta.
+            state.downPerSecond = 0
+            state.upPerSecond = 0
+            state.smoothedDownPerSecond = 0
+            state.smoothedUpPerSecond = 0
+        } else if seconds > 0.2 {
+            let receivedByMac = Double(snapshot.rxBytes - lastSnapshot.rxBytes)
+            let sentByMac = Double(snapshot.txBytes - lastSnapshot.txBytes)
+
+            // The phone's upload is what the Mac receives; its download is what
+            // the Mac sends. ifi_ibytes/ifi_obytes are named from the Mac's
+            // side, so this assignment is the direction swap.
+            let up = receivedByMac / seconds
+            let down = sentByMac / seconds
+
+            state.upPerSecond = up
+            state.downPerSecond = down
+
+            // Light exponential smoothing: responsive, but readable.
+            let alpha = 0.4
+            state.smoothedDownPerSecond += (down - state.smoothedDownPerSecond) * alpha
+            state.smoothedUpPerSecond += (up - state.smoothedUpPerSecond) * alpha
+        }
+
+        let moved = state.smoothedDownPerSecond + state.smoothedUpPerSecond > 0
 
         state.link = snapshot
         state.trafficFlowing = snapshot.provisioned && moved
         lastSnapshot = snapshot
+        lastSampleTime = now
     }
 
     // MARK: - User intents
