@@ -1,16 +1,16 @@
-# HostelShare
+# Relay
 
 Share a Mac's internet connection with an iPhone over USB — including on
 **WPA2/WPA3 Enterprise (802.1X)** networks, where macOS Internet Sharing refuses
 to work.
 
-Built for a hostel Wi-Fi that allows one device at a time and has no usable
-mobile data indoors: the Mac stays the single authenticated device, and the
-iPhone gets online through the cable.
+It is network-agnostic: whatever interface carries the default route becomes the
+uplink, so it behaves the same on home Wi-Fi, hotel or campus networks, and
+Ethernet.
 
 ## The problem
 
-macOS blocks this two ways:
+macOS blocks the obvious approaches two ways:
 
 1. **802.1X.** `Internet Sharing` refuses a WPA2-Enterprise source outright —
    *"Your Internet connection cannot be shared because it is protected by
@@ -20,31 +20,31 @@ macOS blocks this two ways:
 
 Native "share Wi-Fi to iPhone over USB" hits the same 802.1X wall.
 
-## How this works
+## How it works
 
-Instead of Internet Sharing, this sets up a small NAT gateway over the USB link:
+Instead of Internet Sharing, Relay sets up a small NAT gateway over the USB link:
 
 ```
 iPhone ──USB──▶ en6 (192.168.2.1)
                  │
                  ├─ bootpd ........ hands the phone 192.168.2.2
                  ├─ IP forwarding . sysctl net.inet.ip.forwarding=1
-                 └─ pf NAT ........ 192.168.2.0/24 → en0 (and any utun)
+                 └─ pf NAT ........ 192.168.2.0/24 → default-route interface
 ```
 
 The iPhone is told to use the Mac as its router and DNS, so it never touches the
-Wi-Fi network directly. The hostel sees exactly one device.
+Wi-Fi network directly. The network sees exactly one device.
 
 ## Components
 
 | Path | Role |
 |---|---|
 | `Sources/` | SwiftUI menu bar app (status, Connect/Disconnect, mode) |
-| `daemon/hostel-share` | Root script that reconciles the kernel to desired state |
-| `daemon/com.local.hostelshare.plist` | LaunchDaemon, event-driven via `WatchPaths` |
+| `daemon/relay` | Root script that reconciles the kernel to desired state |
+| `daemon/com.local.relay.plist` | LaunchDaemon, event-driven via `WatchPaths` |
 
-The app never runs privileged. It writes small files into
-`/usr/local/var/hostelshare/` and the LaunchDaemon reacts:
+The app never runs privileged. It writes small files into `/usr/local/var/relay/`
+and the LaunchDaemon reacts:
 
 ```
 session      PID of the running app; not running ⇒ sharing OFF
@@ -66,16 +66,16 @@ Requires macOS 14+, Xcode command line tools, and an admin account.
 ./build.sh
 
 # 2. Install the daemon (needs sudo)
-sudo install -m 755 daemon/hostel-share /usr/local/bin/hostel-share
+sudo install -m 755 daemon/relay /usr/local/bin/relay
 sudo install -m 644 -o root -g wheel \
-     daemon/com.local.hostelshare.plist /Library/LaunchDaemons/
-sudo mkdir -p /usr/local/var/hostelshare
-sudo chown "$(id -un)":staff /usr/local/var/hostelshare
+     daemon/com.local.relay.plist /Library/LaunchDaemons/
+sudo mkdir -p /usr/local/var/relay
+sudo chown "$(id -un)":staff /usr/local/var/relay
 
-sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.hostelshare.plist
+sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.relay.plist
 ```
 
-Then open **HostelShare** from `/Applications`.
+Then open **Relay** from `/Applications`.
 
 ## Using it
 
@@ -88,11 +88,13 @@ priority route, so any other live path wins and the cable sits idle.
 The menu bar icon shows state at a glance. Click it for the device name, its IP,
 byte counts, and:
 
-- **Automatic** — share with whatever iPhone appears
+- **Automatic** — share with whatever iPhone appears. The button reads **Force
+  Connect** and exists to override a manual disconnect or retry a stalled link.
 - **On demand** — nothing is shared until you press Connect (useful when you only
-  want to charge, or don't want to share with someone else's phone)
+  want to charge, or don't want to share with someone else's phone).
 
-Quitting the app stops sharing entirely.
+Only one of Connect / Disconnect is ever active. Quitting the app stops sharing
+entirely.
 
 ## Notes and limits
 
@@ -108,10 +110,10 @@ Quitting the app stops sharing entirely.
 ## Uninstall
 
 ```bash
-sudo launchctl bootout system/com.local.hostelshare
-sudo rm /Library/LaunchDaemons/com.local.hostelshare.plist /usr/local/bin/hostel-share
-rm -rf /Applications/HostelShare.app /usr/local/var/hostelshare
+sudo launchctl bootout system/com.local.relay
+sudo rm /Library/LaunchDaemons/com.local.relay.plist /usr/local/bin/relay
+rm -rf /Applications/Relay.app /usr/local/var/relay
 ```
 
-`/etc/bootpd.plist`, `/etc/pf.anchors/hostelshare` and `/etc/sysctl.conf` are left
+`/etc/bootpd.plist`, `/etc/pf.anchors/relay` and `/etc/sysctl.conf` are left
 behind; they are inert once the daemon is gone.

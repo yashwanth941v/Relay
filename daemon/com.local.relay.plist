@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.local.hostelshare</string>
+  <string>com.local.relay</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/local/bin/hostel-share</string>
+    <string>/usr/local/bin/relay</string>
   </array>
   <key>RunAtLoad</key>
   <true/>
@@ -18,7 +18,7 @@
   -->
   <key>WatchPaths</key>
   <array>
-    <string>/usr/local/var/hostelshare/</string>
+    <string>/usr/local/var/relay/</string>
   </array>
 
   <!--

@@ -1,12 +1,12 @@
 #!/bin/bash
-# Builds HostelShare.app into ./build and ad-hoc signs it.
+# Builds Relay.app into ./build and ad-hoc signs it.
 # Ad-hoc signing is fine for local use; it is not distributable.
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
-APP_NAME="HostelShare"
-BUNDLE_ID="com.local.hostelshare.app"
+APP_NAME="Relay"
+BUNDLE_ID="com.local.relay.app"
 BUILD="build"
 APP="$BUILD/$APP_NAME.app"
 
@@ -19,7 +19,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>$APP_NAME</string>
-  <key>CFBundleDisplayName</key><string>Hostel Share</string>
+  <key>CFBundleDisplayName</key><string>Relay</string>
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundleExecutable</key><string>$APP_NAME</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -40,7 +40,7 @@ swiftc \
     -framework AppKit \
     -framework SwiftUI \
     -o "$APP/Contents/MacOS/$APP_NAME" \
-    Sources/HostelShareApp.swift \
+    Sources/RelayApp.swift \
     Sources/ShareController.swift \
     Sources/SharePanel.swift \
     Sources/StatusReader.swift
@@ -53,12 +53,10 @@ codesign --force --sign - --timestamp=none "$APP" >/dev/null 2>&1 || \
 # Replacing a running app should stop it first, otherwise the old binary keeps
 # executing from a deleted inode and the new build appears to do nothing.
 DEST="/Applications/$APP_NAME.app"
-if [ -d "$DEST" ]; then
-    pkill -x "$APP_NAME" 2>/dev/null || true
-    sleep 0.5
-    rm -rf "$DEST"
-    cp -R "$APP" "$DEST"
-    echo "Installed $DEST"
-fi
+pkill -x "$APP_NAME" 2>/dev/null || true
+sleep 0.5
+rm -rf "$DEST"
+cp -R "$APP" "$DEST"
+echo "Installed $DEST"
 
 echo "Built $APP"

@@ -3,7 +3,7 @@ import AppKit
 import ServiceManagement
 
 @main
-struct HostelShareApp: App {
+struct RelayApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
@@ -16,8 +16,8 @@ struct HostelShareApp: App {
     }
 }
 
-/// Shares are owned by the app process: quitting must stop sharing. The
-/// session is announced on launch and retracted on terminate.
+/// Sharing is owned by the app process: quitting must stop it. The session is
+/// announced on launch and retracted on terminate.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller = ShareController()

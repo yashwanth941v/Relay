@@ -1,12 +1,13 @@
 #!/bin/bash
-# Share the Mac's existing internet connection (Wi-Fi / VPN / WARP) with an
-# iPhone connected over USB, without using macOS Internet Sharing.
+# Relay - share a Mac's internet connection with an iPhone over USB.
 #
 # Why this exists: macOS refuses to share an 802.1X (WPA2/WPA3 Enterprise)
-# connection, and it cannot rebroadcast Wi-Fi over the same radio. This sets up
-# a small NAT gateway over the USB link instead.
+# connection, and a single Wi-Fi radio cannot be a client and an access point
+# at the same time. This builds a small NAT gateway over the USB tether instead.
+# It is network-agnostic: whatever interface carries the default route is used
+# as the uplink.
 #
-# Driven by the HostelShare menu bar app through /usr/local/var/hostelshare:
+# Driven by the Relay menu bar app through /usr/local/var/relay:
 #
 #   session     <pid> of the running app; absent/not-running => sharing is OFF
 #   state.json  {"mode":"automatic|onDemand","override":"none|on|off"}
@@ -26,9 +27,10 @@ NETWORK=192.168.2.0
 GATEWAY=192.168.2.1
 FIRST=192.168.2.2
 LAST=192.168.2.20
-PF_ANCHOR=/etc/pf.anchors/hostelshare
+PF_ANCHOR=/etc/pf.anchors/relay
 BOOTPD=/etc/bootpd.plist
-CFG_DIR=/usr/local/var/hostelshare
+CFG_DIR=/usr/local/var/relay
+PF_ANCHOR_NAME=com.apple.relay
 
 # --- session liveness -----------------------------------------------------
 # The app writes its PID on launch and removes the file on quit. A crashed app
@@ -86,6 +88,23 @@ for dev in $order; do
     break
 done
 
+# Uplinks: whatever actually reaches the internet. Using the routing table
+# rather than a hardcoded en0 means Ethernet and VPN tunnels work too.
+# Whatever the USB link is must be excluded, or NAT would translate the phone's
+# traffic back onto the same interface and create a routing loop.
+uplink_list=""
+default_if=$(/sbin/route -n get default 2>/dev/null | awk '/interface:/{print $2}' | head -1)
+[ -n "${default_if:-}" ] && [ "$default_if" != "$USB_IF" ] && uplink_list="$default_if"$'\n'
+for dev in $order; do
+    [[ $dev =~ ^(en[0-9]+|utun[0-9]+)$ ]] || continue
+    [ "$dev" = "$USB_IF" ] && continue
+    [ "$dev" = "$default_if" ] && continue
+    has "$v4_list" "$dev" || continue
+    case $'\n'"$uplink_list" in *$'\n'"$dev"$'\n'*) ;; *) uplink_list="$uplink_list$dev"$'\n' ;; esac
+done
+# Fallback so a transiently missing default route does not leave us with none.
+[ -n "$uplink_list" ] || uplink_list="en0"$'\n'
+
 # Fully undo the link: drop the gateway address AND the NAT rules, so the phone
 # cannot route through this Mac even if it still holds a DHCP lease.
 teardown() {
@@ -95,7 +114,7 @@ teardown() {
     done
     if [ -s "$PF_ANCHOR" ]; then
         : > "$PF_ANCHOR"
-        /sbin/pfctl -a com.apple.hostelshare -F all >/dev/null 2>&1 || true
+        /sbin/pfctl -a "$PF_ANCHOR_NAME" -F all >/dev/null 2>&1 || true
     fi
 }
 
@@ -115,12 +134,11 @@ if [ "$SHOULD_SHARE" = 0 ]; then
 fi
 
 # --- configure ------------------------------------------------------------
-expected_rules="nat on en0 from ${NETWORK}/24 to any -> (en0)"
-for dev in $order; do
-    [[ $dev =~ ^utun[0-9]+$ ]] || continue
-    has "$v4_list" "$dev" || continue
-    expected_rules="$expected_rules"$'\n'"nat on $dev from ${NETWORK}/24 to any -> ($dev)"
+expected_rules=""
+for dev in $uplink_list; do
+    expected_rules="${expected_rules}nat on $dev from ${NETWORK}/24 to any -> ($dev)"$'\n'
 done
+expected_rules=${expected_rules%$'\n'}
 
 fwd=$(/usr/sbin/sysctl -n net.inet.ip.forwarding 2>/dev/null || echo 0)
 
@@ -136,14 +154,14 @@ plist_content=$(<"$BOOTPD") || plist_content=""
 # ("nat on en0 inet from ...") and appends "round-robin". Normalise its output
 # to the shape generated above, or the comparison never matches and pf would be
 # reloaded on every single run.
-kernel_rules=$(/sbin/pfctl -a com.apple/hostelshare -sn 2>/dev/null \
+kernel_rules=$(/sbin/pfctl -a "$PF_ANCHOR_NAME" -sn 2>/dev/null \
     | sed -e 's/ round-robin$//' \
           -e 's/ nat on \([a-z0-9]*\) inet / nat on \1 /' \
           -e '/^No ALTQ/d' -e '/^ALTQ/d' -e '/^$/d' \
     | awk '/^nat on /{print}')
 pf_enabled=$(/sbin/pfctl -s info 2>/dev/null | awk '/^Status: Enabled/{print 1; exit}')
 
-# Fast path: everything already in place. Costs one ifconfig + two pfctl calls.
+# Fast path: everything already in place.
 if has "$gw_list" "$USB_IF" \
    && [ "$stale_gw" = 0 ] \
    && [[ $plist_content == *"<string>$USB_IF</string>"* ]] \
@@ -179,7 +197,7 @@ if [[ $plist_content != *"<string>$USB_IF</string>"* ]]; then
   <key>Subnets</key>
   <array>
     <dict>
-      <key>name</key><string>usb-share</string>
+      <key>name</key><string>usb-relay</string>
       <key>net_address</key><string>$NETWORK</string>
       <key>net_mask</key><string>255.255.255.0</string>
       <key>net_range</key><array><string>$FIRST</string><string>$LAST</string></array>
@@ -204,7 +222,7 @@ grep -q '^net.inet.ip.forwarding=1$' /etc/sysctl.conf 2>/dev/null || \
 if [ "$kernel_rules" != "$expected_rules" ]; then
     printf '%s\n' "$expected_rules" > "$PF_ANCHOR"
     /sbin/pfctl -e >/dev/null 2>&1 || true
-    /sbin/pfctl -a com.apple/hostelshare -f "$PF_ANCHOR" >/dev/null 2>&1 || true
+    /sbin/pfctl -a "$PF_ANCHOR_NAME" -f "$PF_ANCHOR" >/dev/null 2>&1 || true
 fi
 
 # DHCP is served by Apple's socket-activated job (com.apple.bootpd), which reads

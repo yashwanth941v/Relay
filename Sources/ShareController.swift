@@ -57,7 +57,7 @@ final class ShareController {
     private var lastSnapshot = LinkSnapshot.empty
     private var sampler: Task<Void, Never>?
 
-    private let directory = URL(fileURLWithPath: "/usr/local/var/hostelshare", isDirectory: true)
+    private let directory = URL(fileURLWithPath: "/usr/local/var/relay", isDirectory: true)
     private var stateURL: URL { directory.appendingPathComponent("state.json") }
     private var sessionURL: URL { directory.appendingPathComponent("session") }
 
