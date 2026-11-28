@@ -86,6 +86,12 @@ struct MenuBarLabel: View {
 struct SharePanel: View {
     @Bindable var controller: ShareController
 
+    /// The login item lives in the system and its status is not observable, so
+    /// a Toggle bound straight to `LoginItem.isEnabled` kept showing the old
+    /// checkmark after a click. Keep the state here and re-read the system
+    /// whenever the panel appears.
+    @State private var openAtLogin = LoginItem.isEnabled
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
@@ -373,9 +379,13 @@ struct SharePanel: View {
                         .font(.callout)
                 }
 
-                Toggle("Open at login", isOn: loginBinding)
+                Toggle("Open at login", isOn: $openAtLogin)
                     .toggleStyle(.checkbox)
                     .font(.callout)
+                    .onChange(of: openAtLogin) { _, enabled in
+                        LoginItem.setEnabled(enabled)
+                    }
+                    .onAppear { openAtLogin = LoginItem.isEnabled }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -401,9 +411,5 @@ struct SharePanel: View {
             get: { controller.hideIconWhenNoPhone },
             set: { controller.setHideIconWhenNoPhone($0) }
         )
-    }
-
-    private var loginBinding: Binding<Bool> {
-        Binding(get: { LoginItem.isEnabled }, set: { LoginItem.setEnabled($0) })
     }
 }
