@@ -34,7 +34,7 @@ struct ShareState: Sendable {
     /// "evidence of failure". Collapsing them made the panel cry wolf whenever
     /// the beacon was merely unreadable or not written yet, which teaches the
     /// user to ignore a warning that is supposed to be trustworthy.
-    enum PathHealth: Sendable {
+    enum PathHealth: Sendable, Equatable {
         /// The daemon put a packet through the phone's path recently.
         case verified
         /// The daemon tried and could not get out. Actionable.
@@ -217,12 +217,23 @@ final class ShareController {
         sampler = Task { [weak self] in
             var tick = 0
             while !Task.isCancelled {
+                guard let self else { return }
                 let probeDevices = tick % 3 == 0
-                await self?.sample(probeDevices: probeDevices)
+                await self.sample(probeDevices: probeDevices)
                 tick &+= 1
-                try? await Task.sleep(for: .seconds(1))
+                // One second only while there is a link to describe; with
+                // nothing attached the screen cannot change between ticks, so
+                // doing half the work costs nothing the user can see.
+                try? await Task.sleep(for: self.sampleInterval)
             }
         }
+    }
+
+    /// A phone that is plugged in still shows up within two seconds: the
+    /// interface read is what notices it, and the daemon is nudged on the same
+    /// tick.
+    private var sampleInterval: Duration {
+        state.link.interface != nil ? .seconds(1) : .seconds(2)
     }
 
     func stopSampling() {
@@ -267,10 +278,10 @@ final class ShareController {
             // A replug renames the interface and resets its counters, so the
             // previous totals are meaningless; drop the rates rather than
             // reporting a spike from a bogus delta.
-            state.downPerSecond = 0
-            state.upPerSecond = 0
-            state.smoothedDownPerSecond = 0
-            state.smoothedUpPerSecond = 0
+            set(\.downPerSecond, 0)
+            set(\.upPerSecond, 0)
+            set(\.smoothedDownPerSecond, 0)
+            set(\.smoothedUpPerSecond, 0)
         } else if seconds > 0.2 {
             let receivedByMac = Double(snapshot.rxBytes - lastSnapshot.rxBytes)
             let sentByMac = Double(snapshot.txBytes - lastSnapshot.txBytes)
@@ -281,22 +292,34 @@ final class ShareController {
             let up = receivedByMac / seconds
             let down = sentByMac / seconds
 
-            state.upPerSecond = up
-            state.downPerSecond = down
+            set(\.upPerSecond, up)
+            set(\.downPerSecond, down)
 
             // Light exponential smoothing: responsive, but readable.
             let alpha = 0.4
-            state.smoothedDownPerSecond += (down - state.smoothedDownPerSecond) * alpha
-            state.smoothedUpPerSecond += (up - state.smoothedUpPerSecond) * alpha
+            let smoothedDown = state.smoothedDownPerSecond
+                + (down - state.smoothedDownPerSecond) * alpha
+            let smoothedUp = state.smoothedUpPerSecond
+                + (up - state.smoothedUpPerSecond) * alpha
+            set(\.smoothedDownPerSecond, smoothedDown)
+            set(\.smoothedUpPerSecond, smoothedUp)
         }
 
         let moved = state.smoothedDownPerSecond + state.smoothedUpPerSecond > 0
 
         let interfaceChanged = snapshot.interface != lastSnapshot.interface
 
-        state.link = snapshot
-        state.trafficFlowing = snapshot.provisioned && moved
-        state.pathHealth = Self.readHealth(from: healthURL)
+        set(\.link, snapshot)
+        set(\.trafficFlowing, snapshot.provisioned && moved)
+
+        // The beacon only matters while a link exists: with no interface the
+        // phase is .noPhone regardless, so there is no file to read and no
+        // stale verdict worth keeping.
+        if snapshot.interface != nil {
+            set(\.pathHealth, Self.readHealth(from: healthURL))
+        } else {
+            set(\.pathHealth, .unknown)
+        }
         lastSnapshot = snapshot
         lastSampleTime = now
 
@@ -310,6 +333,17 @@ final class ShareController {
         if interfaceChanged {
             nudgeDaemon()
         }
+    }
+
+    /// Assign only when the value actually changes. Observation notifies on
+    /// every write, even an identical one, and each notification redraws the
+    /// status item - which is most of this app's idle CPU.
+    private func set<Value: Equatable>(
+        _ keyPath: WritableKeyPath<ShareState, Value>,
+        _ value: Value
+    ) {
+        guard state[keyPath: keyPath] != value else { return }
+        state[keyPath: keyPath] = value
     }
 
     /// Touch a file in the watched directory to wake the LaunchDaemon now.
