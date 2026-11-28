@@ -30,6 +30,9 @@ struct MenuBarLabel: View {
 
     var body: some View {
         Image(nsImage: isFilled ? Self.filledDot : Self.hollowDot)
+            // Dimmed when there is nothing to share with, so the idle icon
+            // reads as inactive and hints that it is the one that goes away.
+            .opacity(state.phase == .noPhone ? 0.45 : 1)
             .accessibilityLabel(accessibilityText)
     }
 
