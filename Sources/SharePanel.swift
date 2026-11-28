@@ -368,18 +368,9 @@ struct SharePanel: View {
                 // meaningless there. Hide it rather than show a checkbox that
                 // cannot change anything.
                 if controller.state.mode == .automatic {
-                    Toggle(isOn: hideIconBinding) {
-                        // Both lines live inside the label so the caption starts
-                        // exactly under the label text, not under the checkbox.
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Hide icon when idle")
-                            Text("After a minute with no iPhone.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .toggleStyle(.checkbox)
-                    .font(.callout)
+                    Toggle("Hide icon when idle", isOn: hideIconBinding)
+                        .toggleStyle(.checkbox)
+                        .font(.callout)
                 }
 
                 Toggle("Open at login", isOn: loginBinding)
