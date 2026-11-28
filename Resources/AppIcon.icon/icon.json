@@ -1,56 +1,56 @@
 {
-  "color-space-for-untagged-svg-colors" : "display-p3",
-  "fill" : {
-    "automatic-gradient" : "extended-srgb:0.03922,0.51765,1.00000,1.00000"
+  "color-space-for-untagged-svg-colors": "display-p3",
+  "fill": {
+    "automatic-gradient": "extended-srgb:0.03922,0.51765,1.00000,1.00000"
   },
-  "groups" : [
+  "groups": [
     {
-      "hidden" : false,
-      "layers" : [
+      "hidden": false,
+      "layers": [
         {
-          "blend-mode-specializations" : [
+          "blend-mode-specializations": [
             {
-              "appearance" : "dark",
-              "value" : "normal"
+              "appearance": "dark",
+              "value": "normal"
             }
           ],
-          "fill-specializations" : [
+          "fill-specializations": [
             {
-              "value" : "automatic"
+              "value": "automatic"
             },
             {
-              "appearance" : "dark",
-              "value" : "automatic"
+              "appearance": "dark",
+              "value": "automatic"
             },
             {
-              "appearance" : "tinted",
-              "value" : "automatic"
+              "appearance": "tinted",
+              "value": "automatic"
             }
           ],
-          "glass" : false,
-          "hidden" : false,
-          "image-name" : "relay.svg",
-          "name" : "relay",
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [
+          "glass": true,
+          "hidden": false,
+          "image-name": "iphone.png",
+          "name": "iphone",
+          "position": {
+            "scale": 0.5,
+            "translation-in-points": [
               0,
               0
             ]
           }
         }
       ],
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
       },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.5
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
       }
     }
   ],
-  "supported-platforms" : {
-    "squares" : "shared"
+  "supported-platforms": {
+    "squares": "shared"
   }
 }
