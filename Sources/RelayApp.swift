@@ -7,12 +7,22 @@ struct RelayApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        MenuBarExtra {
+        // The controller decides whether the status item is inserted. Reading
+        // the value here (rather than only inside the binding) is what makes
+        // the scene re-evaluate when it changes.
+        MenuBarExtra(isInserted: iconInserted(delegate.controller.isIconVisible)) {
             SharePanel(controller: delegate.controller)
         } label: {
             MenuBarLabel(state: delegate.controller.state)
         }
         .menuBarExtraStyle(.window)
+    }
+
+    /// Read-only: visibility is a consequence of state, not something the
+    /// scene may set. Inserting a real item (rather than drawing an empty one)
+    /// keeps the other menu bar items from leaving a gap where Relay was.
+    private func iconInserted(_ visible: Bool) -> Binding<Bool> {
+        Binding(get: { visible }, set: { _ in })
     }
 }
 
@@ -36,7 +46,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        true
+        // With the icon hidden there is nothing to click, so opening the app
+        // again is the way back. Reveal before returning, otherwise the user
+        // sees nothing happen.
+        controller.revealIcon()
+        return true
     }
 }
 

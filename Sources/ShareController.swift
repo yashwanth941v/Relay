@@ -137,6 +137,28 @@ struct ShareState: Sendable {
 final class ShareController {
     private(set) var state = ShareState()
 
+    /// Whether the status item belongs in the menu bar right now. Owned here
+    /// rather than in the view so the sampler, the mode picker and reopening
+    /// the app all agree on a single answer.
+    private(set) var isIconVisible = true
+
+    /// Opt-in, persisted across launches: with nothing plugged in, remove the
+    /// icon instead of leaving an idle glyph sitting in the menu bar.
+    private(set) var hideIconWhenNoPhone = false
+
+    /// Long enough that unplugging for a moment — to swap cables, say — does
+    /// not make the icon flicker out and back.
+    private static let hideDelay: Duration = .seconds(60)
+    private static let hideKey = "hideIconWhenNoPhone"
+
+    /// When the current run of "nothing attached" began, in Automatic mode with
+    /// hiding enabled. Nil means the countdown is not running.
+    private var idleSince: ContinuousClock.Instant?
+
+    /// True while the panel is on screen. Opening the panel is using the app,
+    /// so the icon must stay put and the countdown must not run.
+    private var isPanelOpen = false
+
     private var lastSnapshot = LinkSnapshot.empty
     private var lastSampleTime: ContinuousClock.Instant?
     private var sampler: Task<Void, Never>?
@@ -152,6 +174,7 @@ final class ShareController {
         state.override = saved.override
         state.link = StatusReader.read()
         lastSnapshot = state.link
+        hideIconWhenNoPhone = UserDefaults.standard.bool(forKey: Self.hideKey)
     }
 
     // MARK: - Session lifetime
@@ -277,6 +300,8 @@ final class ShareController {
         lastSnapshot = snapshot
         lastSampleTime = now
 
+        updateIconVisibility(hasPhone: snapshot.interface != nil)
+
         // Launchd wakes the daemon for writes into the state directory, plus a
         // 30-second watchdog. Plugging a phone in touches no files, so without
         // this the link could sit down for up to 30s waiting for the watchdog -
@@ -294,6 +319,68 @@ final class ShareController {
         let nonce = String(Int(Date().timeIntervalSince1970 * 1000))
         try? Data(nonce.utf8)
             .write(to: directory.appendingPathComponent("nudge"), options: .atomic)
+    }
+
+    // MARK: - Menu bar visibility
+
+    /// The icon comes back the instant a phone appears, and stays put while the
+    /// app is in On demand mode: that mode exists to be pressed, so its icon
+    /// has to stay reachable even while nothing is attached. An open panel
+    /// counts as use too, so the icon cannot vanish underneath the user.
+    ///
+    /// `hasPhone` is interface presence, not traffic. A plugged-in phone that
+    /// is merely charging still counts as in use — hiding then would take the
+    /// icon away exactly when the user might open it to check.
+    private func updateIconVisibility(hasPhone: Bool) {
+        let countingDown = hideIconWhenNoPhone
+            && state.mode == .automatic
+            && !hasPhone
+            && !isPanelOpen
+
+        guard countingDown else {
+            idleSince = nil
+            if !isIconVisible { isIconVisible = true }
+            return
+        }
+
+        guard let started = idleSince else {
+            // First quiet sample: start the minute, keep the icon for now.
+            idleSince = ContinuousClock.now
+            return
+        }
+
+        if isIconVisible, ContinuousClock.now - started >= Self.hideDelay {
+            isIconVisible = false
+        }
+    }
+
+    /// The panel appearing is the user actively using the app. Never take the
+    /// icon away while the thing it opens is on screen.
+    func panelOpened() {
+        isPanelOpen = true
+        idleSince = nil
+        if !isIconVisible { isIconVisible = true }
+    }
+
+    /// The countdown starts when the panel closes, not while it is in use.
+    func panelClosed() {
+        isPanelOpen = false
+        idleSince = .now
+    }
+
+    /// Reopening the app is an explicit "I want it back", so the icon returns
+    /// even if it was hidden a second ago, and the one-minute countdown starts
+    /// over rather than hiding it again on the next sample.
+    func revealIcon() {
+        idleSince = .now
+        isIconVisible = true
+    }
+
+    func setHideIconWhenNoPhone(_ enabled: Bool) {
+        guard enabled != hideIconWhenNoPhone else { return }
+        hideIconWhenNoPhone = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.hideKey)
+        updateIconVisibility(hasPhone: state.link.interface != nil)
     }
 
     /// The daemon writes "1 <epoch>" once it has proven a packet can traverse
@@ -355,6 +442,9 @@ final class ShareController {
         // Changing mode clears a manual override: the new mode takes effect now.
         state.override = .none
         writeState()
+        // Switching to On demand must put the icon back at once, not on the
+        // next one-second sample.
+        updateIconVisibility(hasPhone: state.link.interface != nil)
     }
 
     // MARK: - Persistence

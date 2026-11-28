@@ -93,6 +93,10 @@ byte counts, and:
   control back to the mode so the next phone that appears is shared on its own.
 - **On demand** — nothing is shared until you press Connect (useful when you only
   want to charge, or don't want to share with someone else's phone).
+- **Hide when idle** — an optional checkbox removes the menu bar icon after a
+  minute with no iPhone attached, in Automatic mode. The icon comes back by
+  itself when a phone is plugged in, or when you open the app again. The setting
+  is remembered across launches.
 
 There is a single primary button, worded for the current mode: Pause/Resume in
 Automatic, Connect/Disconnect in On demand. Quitting the app stops sharing

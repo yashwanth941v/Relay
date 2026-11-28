@@ -1,43 +1,34 @@
 import SwiftUI
 
-/// The status item. Symbol choice is the primary signal: a glance should
-/// answer "is my iPhone online?" without opening the panel.
-///
-/// Only two symbols are ever used - `network` and `network.slash` - and both
-/// measure exactly 19pt wide, so the status item width can never change and
-/// neighbouring menu bar items never get shoved sideways.
-///
-/// No animation here on purpose: a MenuBarExtra label is rendered as a single
-/// static image, so neither `withAnimation`, `.contentTransition(.symbolEffect)`
-/// nor `.symbolEffect(.breathe)` has any visible effect (all three were tried
-/// and produced no change on screen). The slash toggles in one step.
+/// The status item, reduced to a single dot: filled while the phone is
+/// actually online, hollow otherwise. One shape, so a glance still answers
+/// "is it working?" without the thin globe glyphs, and the status item never
+/// changes width between states.
 struct MenuBarLabel: View {
     let state: ShareState
 
-    /// Wider than both symbols at this size (~21pt) so neither is clipped, and
-    /// identical for every state so the status item width is constant.
+    /// Held constant for every state so neighbouring menu bar items never get
+    /// nudged sideways.
     private static let slotWidth: CGFloat = 24
 
-    /// A touch larger and heavier than the default symbol rendering, which read
-    /// as too faint against the menu bar. Semibold rather than bold: at 17pt the
-    /// bold globe's grid fills in and stops looking like a globe.
-    private static let symbolSize: CGFloat = 17
-    private static let symbolWeight: Font.Weight = .semibold
+    /// 16pt bold gives a ~10pt dot with a heavier ring: readable next to the
+    /// system items without turning into a blob. `circle` and `circle.fill`
+    /// share the same bounds, so filled and hollow cannot shift the slot.
+    private static let symbolSize: CGFloat = 16
+    private static let symbolWeight: Font.Weight = .bold
 
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: Self.symbolSize, weight: Self.symbolWeight))
-            .symbolRenderingMode(.hierarchical)
+            .symbolRenderingMode(.monochrome)
             .frame(width: Self.slotWidth)
             .accessibilityLabel(accessibilityText)
     }
 
-    /// The glyph only loses its slash once the phone actually has internet, so
-    /// a glance says "ready" only when it is true. Connecting keeps the slash:
-    /// the link exists but the phone has not taken an address yet, which is not
-    /// the same as being online.
+    /// Filled only for proven success, matching the panel: "ready" is claimed
+    /// only when it is true.
     private var symbol: String {
-        state.phase == .connected ? "network" : "network.slash"
+        state.phase == .connected ? "circle.fill" : "circle"
     }
 
     private var accessibilityText: String {
@@ -70,6 +61,8 @@ struct SharePanel: View {
             footer
         }
         .frame(width: 330)
+        .onAppear { controller.panelOpened() }
+        .onDisappear { controller.panelClosed() }
     }
 
     // MARK: Header
@@ -329,7 +322,25 @@ struct SharePanel: View {
     // MARK: Footer
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            // The icon is never hidden in On demand, so the option is
+            // meaningless there. Hide it rather than show a checkbox that
+            // cannot change anything.
+            if controller.state.mode == .automatic {
+                Toggle(isOn: hideIconBinding) {
+                    // Both lines live inside the label so the caption starts
+                    // exactly under the label text, not under the checkbox.
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Hide icon when idle")
+                        Text("After a minute with no iPhone.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.checkbox)
+                .font(.callout)
+            }
+
             Toggle("Open at login", isOn: loginBinding)
                 .toggleStyle(.checkbox)
                 .font(.callout)
@@ -349,6 +360,13 @@ struct SharePanel: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+
+    private var hideIconBinding: Binding<Bool> {
+        Binding(
+            get: { controller.hideIconWhenNoPhone },
+            set: { controller.setHideIconWhenNoPhone($0) }
+        )
     }
 
     private var loginBinding: Binding<Bool> {
