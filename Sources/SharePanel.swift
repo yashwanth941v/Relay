@@ -8,13 +8,14 @@ import AppKit
 struct MenuBarLabel: View {
     let state: ShareState
 
-    /// Held constant for every state so neighbouring menu bar items never get
-    /// nudged sideways.
-    private static let slotWidth: CGFloat = 24
-
     /// Same outer diameter for the filled dot and the ring, so switching states
     /// cannot change the item's footprint.
     private static let dotSize: CGFloat = 10
+
+    /// Transparent margin baked into the image on each side. A SwiftUI frame
+    /// around the label did not reliably widen the status item, but the image's
+    /// own bounds do, and this keeps the dot from crowding its neighbours.
+    private static let sidePadding: CGFloat = 4
 
     /// SF Symbols' `circle` tops out at a hairline stroke even at black weight,
     /// which reads as too faint in the menu bar. Drawing the ring gives a real
@@ -29,7 +30,6 @@ struct MenuBarLabel: View {
 
     var body: some View {
         Image(nsImage: isFilled ? Self.filledDot : Self.hollowDot)
-            .frame(width: Self.slotWidth)
             .accessibilityLabel(accessibilityText)
     }
 
@@ -40,15 +40,16 @@ struct MenuBarLabel: View {
     }
 
     private static func dotImage(filled: Bool) -> NSImage {
-        let size = NSSize(width: dotSize, height: dotSize)
-        let image = NSImage(size: size, flipped: false) { rect in
+        let size = NSSize(width: dotSize + sidePadding * 2, height: dotSize)
+        let dotRect = NSRect(x: sidePadding, y: 0, width: dotSize, height: dotSize)
+        let image = NSImage(size: size, flipped: false) { _ in
             if filled {
-                NSBezierPath(ovalIn: rect).fill()
+                NSBezierPath(ovalIn: dotRect).fill()
             } else {
                 // Inset by half the line width so the stroke's outer edge
                 // matches the filled dot's diameter.
                 let inset = ringWidth / 2
-                let ring = NSBezierPath(ovalIn: rect.insetBy(dx: inset, dy: inset))
+                let ring = NSBezierPath(ovalIn: dotRect.insetBy(dx: inset, dy: inset))
                 ring.lineWidth = ringWidth
                 ring.stroke()
             }
