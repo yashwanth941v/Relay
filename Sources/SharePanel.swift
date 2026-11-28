@@ -350,38 +350,47 @@ struct SharePanel: View {
     // MARK: Footer
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // The icon is never hidden in On demand, so the option is
-            // meaningless there. Hide it rather than show a checkbox that
-            // cannot change anything.
-            if controller.state.mode == .automatic {
-                Toggle(isOn: hideIconBinding) {
-                    // Both lines live inside the label so the caption starts
-                    // exactly under the label text, not under the checkbox.
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Hide icon when idle")
-                        Text("After a minute with no iPhone.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                // The icon is never hidden in On demand, so the option is
+                // meaningless there. Hide it rather than show a checkbox that
+                // cannot change anything.
+                if controller.state.mode == .automatic {
+                    Toggle(isOn: hideIconBinding) {
+                        // Both lines live inside the label so the caption starts
+                        // exactly under the label text, not under the checkbox.
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Hide icon when idle")
+                            Text("After a minute with no iPhone.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
+                    .toggleStyle(.checkbox)
+                    .font(.callout)
                 }
-                .toggleStyle(.checkbox)
-                .font(.callout)
+
+                Toggle("Open at login", isOn: loginBinding)
+                    .toggleStyle(.checkbox)
+                    .font(.callout)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
 
-            Toggle("Open at login", isOn: loginBinding)
-                .toggleStyle(.checkbox)
-                .font(.callout)
+            // Full-width, like the separators above it, so Quit reads as the
+            // panel's last action rather than another setting.
+            Divider()
 
-            // Same stock bordered style as the primary control, just smaller
-            // in importance through placement, not custom drawing.
-            Button("Quit") {
+            Button {
                 NSApplication.shared.terminate(nil)
+            } label: {
+                Text("Quit")
+                    .frame(maxWidth: .infinity)
             }
             .buttonBorderShape(.capsule)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
     }
 
     private var hideIconBinding: Binding<Bool> {
