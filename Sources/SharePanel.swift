@@ -27,25 +27,34 @@ struct MenuBarLabel: View {
     /// ends up invisible against the menu bar.
     private static let filledDot = dotImage(filled: true)
     private static let hollowDot = dotImage(filled: false)
+    /// Dimming has to be part of the template's alpha: `.opacity` on the label
+    /// is ignored when the menu bar renders it.
+    private static let dimmedHollowDot = dotImage(filled: false, alpha: 0.45)
 
     var body: some View {
-        Image(nsImage: isFilled ? Self.filledDot : Self.hollowDot)
-            // Dimmed when there is nothing to share with, so the idle icon
-            // reads as inactive and hints that it is the one that goes away.
-            .opacity(state.phase == .noPhone ? 0.45 : 1)
+        Image(nsImage: icon)
             .accessibilityLabel(accessibilityText)
     }
 
-    /// Filled only for proven success, matching the panel: "ready" is claimed
-    /// only when it is true.
-    private var isFilled: Bool {
-        state.phase == .connected
+    private var icon: NSImage {
+        switch state.phase {
+        // Filled only for proven success, matching the panel: "ready" is
+        // claimed only when it is true.
+        case .connected: return Self.filledDot
+        // Dimmed when there is nothing to share with, so the idle icon reads
+        // as inactive and hints that it is the one that goes away.
+        case .noPhone: return Self.dimmedHollowDot
+        default: return Self.hollowDot
+        }
     }
 
-    private static func dotImage(filled: Bool) -> NSImage {
+    private static func dotImage(filled: Bool, alpha: CGFloat = 1) -> NSImage {
         let size = NSSize(width: dotSize + sidePadding * 2, height: dotSize)
         let dotRect = NSRect(x: sidePadding, y: 0, width: dotSize, height: dotSize)
         let image = NSImage(size: size, flipped: false) { _ in
+            // Template images ignore the colour and use the alpha channel, so
+            // this is what controls the dimming.
+            NSColor.black.withAlphaComponent(alpha).set()
             if filled {
                 NSBezierPath(ovalIn: dotRect).fill()
             } else {
