@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// The status item, reduced to a single dot: filled while the phone is
 /// actually online, hollow otherwise. One shape, so a glance still answers
@@ -11,24 +12,50 @@ struct MenuBarLabel: View {
     /// nudged sideways.
     private static let slotWidth: CGFloat = 24
 
-    /// 16pt bold gives a ~10pt dot with a heavier ring: readable next to the
-    /// system items without turning into a blob. `circle` and `circle.fill`
-    /// share the same bounds, so filled and hollow cannot shift the slot.
-    private static let symbolSize: CGFloat = 16
-    private static let symbolWeight: Font.Weight = .bold
+    /// Same outer diameter for the filled dot and the ring, so switching states
+    /// cannot change the item's footprint.
+    private static let dotSize: CGFloat = 10
+
+    /// SF Symbols' `circle` tops out at a hairline stroke even at black weight,
+    /// which reads as too faint in the menu bar. Drawing the ring gives a real
+    /// 2pt outline at this size.
+    private static let ringWidth: CGFloat = 2
+
+    /// Template images, so the menu bar supplies the foreground colour (light,
+    /// dark, highlighted). A SwiftUI Shape draws with its own colour here and
+    /// ends up invisible against the menu bar.
+    private static let filledDot = dotImage(filled: true)
+    private static let hollowDot = dotImage(filled: false)
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: Self.symbolSize, weight: Self.symbolWeight))
-            .symbolRenderingMode(.monochrome)
+        Image(nsImage: isFilled ? Self.filledDot : Self.hollowDot)
             .frame(width: Self.slotWidth)
             .accessibilityLabel(accessibilityText)
     }
 
     /// Filled only for proven success, matching the panel: "ready" is claimed
     /// only when it is true.
-    private var symbol: String {
-        state.phase == .connected ? "circle.fill" : "circle"
+    private var isFilled: Bool {
+        state.phase == .connected
+    }
+
+    private static func dotImage(filled: Bool) -> NSImage {
+        let size = NSSize(width: dotSize, height: dotSize)
+        let image = NSImage(size: size, flipped: false) { rect in
+            if filled {
+                NSBezierPath(ovalIn: rect).fill()
+            } else {
+                // Inset by half the line width so the stroke's outer edge
+                // matches the filled dot's diameter.
+                let inset = ringWidth / 2
+                let ring = NSBezierPath(ovalIn: rect.insetBy(dx: inset, dy: inset))
+                ring.lineWidth = ringWidth
+                ring.stroke()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     private var accessibilityText: String {
