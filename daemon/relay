@@ -37,19 +37,23 @@ CFG_DIR=/usr/local/var/relay
 # is translated - so the phone's DNS and TCP handshakes leave but replies never
 # come back. Must stay `com.apple/relay`.
 PF_ANCHOR_NAME=com.apple/relay
-# Health beacon the app reads. "1 <epoch>" means the path was proven at that
-# time; anything else means the app must not claim the phone is online.
+# Health beacon the app reads. "1 <epoch>" means the link was verified at that
+# time: the relay configuration is in place and the uplink answered. Anything
+# else means the app must not claim the phone is online.
 STATUS_FILE=/usr/local/var/relay/health
-# Reachable-only-if-forwarding-works targets. A bare TCP connect needs no DNS and
-# no TLS, so a failure means the network path is broken rather than a captive
-# portal or a slow resolver.
+# Reachability targets for the Mac's uplink. A bare TCP connect needs no DNS
+# and no TLS, so a failure means the network path is broken rather than a
+# captive portal or a slow resolver.
+#
+# The phone reaches the internet through this Mac, so this is the live half of
+# "does the phone have internet"; the other half, that NAT and forwarding are
+# actually configured, is checked immediately before the probe is called.
 #
 # Several independent anycast endpoints, not one. A single target is a single
 # sample: while testing, 1.1.1.1:443 passed four times in a row and
 # example.com:443 failed once, purely because one anycast edge was slow. One
-# failure used to write "0" and warn the user about a link that was fine, which
-# is worse than no indicator at all - it teaches them to ignore the warning.
-# Passing only ONE of these is enough to prove the phone has a way out.
+# failure would warn the user about a link that was fine, which is worse than
+# no indicator at all - it teaches them to ignore the warning.
 PROBE_TARGETS="1.1.1.1 1.0.0.1 8.8.8.8 9.9.9.9"
 PROBE_PORT=443
 
@@ -180,19 +184,28 @@ fi
 # mid-way, and a stale "1" was left behind claiming a healthy link that was
 # actually torn down.
 probe_path() {
-    # Success on ANY target proves the phone has a way out. Requiring all of them
-    # would fail on one slow anycast edge; requiring a specific one would fail
-    # whenever that provider has a bad day.
+    # Success on ANY target proves the uplink is working right now. Requiring
+    # all of them would fail on one slow anycast edge; requiring a specific one
+    # would fail whenever that provider has a bad day.
     #
-    # -G is the CONNECT timeout; -w is only the idle timeout. Using -w alone does
-    # not bound a connect against a host that silently drops SYNs - it hung for
-    # 15s+ against a filtered address when tested, and would hang the daemon
-    # indefinitely on a network that filters the probe, leaving the beacon stale
-    # exactly when it matters. Both are set so neither phase can stall.
+    # Do NOT bind this probe to the gateway address. That is what the old
+    # version did, to force the packet through the same NAT path as the
+    # phone's. On current macOS that is impossible: a socket bound to
+    # 192.168.2.1 is scoped to the USB interface, so connecting to a public IP
+    # fails instantly with "No route to host" - even while the phone is
+    # browsing perfectly through the relay. The result was a permanent "Phone
+    # has no internet" warning on a healthy link.
+    #
+    # -G is the CONNECT timeout; -w is only the idle timeout. Using -w alone
+    # does not bound a connect against a host that silently drops SYNs - it
+    # hung for 15s+ against a filtered address when tested, and would hang the
+    # daemon indefinitely on a network that filters the probe, leaving the
+    # beacon stale exactly when it matters. Both are set so neither phase can
+    # stall.
     local target attempt
     for attempt in 1 2; do
         for target in $PROBE_TARGETS; do
-            /usr/bin/nc -z -G 2 -w 2 -s "$GATEWAY" "$target" "$PROBE_PORT" >/dev/null 2>&1 && return 0
+            /usr/bin/nc -z -G 2 -w 2 "$target" "$PROBE_PORT" >/dev/null 2>&1 && return 0
         done
     done
     return 1
@@ -293,17 +306,18 @@ pf_enabled=$(/sbin/pfctl -s info 2>/dev/null | awk '/^Status: Enabled/{print 1; 
 # the app says "Connected". A dot-vs-slash anchor name did exactly that once -
 # rules present but never evaluated, so nothing was translated.
 #
-# So stop trusting configuration and test the outcome. The connection is opened
-# *from* the gateway address, which forces the packet down the real forwarded
-# path through NAT to a public IP. Any single working uplink is enough.
+# Configuration alone is not evidence, so check the live half too: the phone's
+# traffic leaves through this Mac's uplink, so that uplink has to answer right
+# now. (A locally generated probe cannot be forced down the phone's forwarded
+# path on current macOS; see probe_path.)
 #
 # Status is written for the app to read, so the panel can never claim "Connected"
-# while the path is dead. (probe_path and write_status are defined near the top,
-# above teardown, which also needs them.)
+# while the uplink is down. (probe_path and write_status are defined near the
+# top, above teardown, which also needs them.)
 
-# Fast path: configuration in place AND the path has just been proven. Checking
-# the probe first means a silently-broken-but-present rule set can never take
-# this shortcut, which is exactly how the anchor bug survived.
+# Fast path: configuration in place AND the uplink answers right now. The
+# configuration checks above are what stop a broken-but-present rule set from
+# taking this shortcut; the probe covers the uplink.
 if has "$gw_list" "$USB_IF" \
    && [ "$stale_gw" = 0 ] \
    && [[ $plist_content == *"<string>$USB_IF</string>"* ]] \
@@ -374,11 +388,13 @@ fi
 # bootpd manually: launchd owns UDP/67 and a second instance loses the port.
 
 # --- verify, and force a rebuild if the result is wrong --------------------
-# The configuration is now supposedly complete. Prove it: open a TCP connection
-# from the gateway address so the packet takes the real forwarded path through
-# NAT. `pfctl -sn` printing rules is not evidence they are evaluated - the
-# anchor-name bug showed rules can be present, look right, and translate nothing.
-#
+# The configuration is now supposedly complete. Prove it: the phone reaches the
+# internet through this Mac, so open a TCP connection from the Mac to a public
+# IP and require an answer. `pfctl -sn` printing rules is not evidence they are
+# evaluated - the anchor-name bug showed rules can be present, look right, and
+# translate nothing. A source-bound probe cannot test the translation path on
+# current macOS (see probe_path), so the configuration checks above carry that
+# half and this call carries "the uplink works right now".
 # If the first attempt fails, tear the rules down and rebuild them once, then
 # test again. A silently-wrong-but-present rule set would otherwise keep taking
 # the fast path forever.
