@@ -345,18 +345,12 @@ struct SharePanel: View {
                 .toggleStyle(.checkbox)
                 .font(.callout)
 
-            HStack(spacing: 8) {
-                Text("Quitting stops sharing")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                // Same stock bordered style as the primary control, just
-                // smaller in importance through placement, not custom drawing.
-                Button("Quit") {
-                    NSApplication.shared.terminate(nil)
-                }
-                .buttonBorderShape(.capsule)
+            // Same stock bordered style as the primary control, just smaller
+            // in importance through placement, not custom drawing.
+            Button("Quit") {
+                NSApplication.shared.terminate(nil)
             }
+            .buttonBorderShape(.capsule)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
