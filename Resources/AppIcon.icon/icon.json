@@ -1,7 +1,7 @@
 {
   "color-space-for-untagged-svg-colors": "display-p3",
   "fill": {
-    "automatic-gradient": "extended-srgb:0.11373,0.43529,0.90980,1.00000"
+    "automatic-gradient": "extended-srgb:0.05490,0.48627,0.45490,1.00000"
   },
   "groups": [
     {
@@ -21,7 +21,7 @@
             {
               "appearance": "dark",
               "value": {
-                "solid": "extended-srgb:0.11373,0.43529,0.90980,1.00000"
+                "solid": "extended-srgb:0.17647,0.83137,0.74902,1.00000"
               }
             },
             {
