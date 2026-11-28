@@ -350,12 +350,12 @@ struct SharePanel: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
+                // Same stock bordered style as the primary control, just
+                // smaller in importance through placement, not custom drawing.
                 Button("Quit") {
                     NSApplication.shared.terminate(nil)
                 }
-                .buttonStyle(.plain)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .buttonBorderShape(.capsule)
             }
         }
         .padding(.horizontal, 14)
