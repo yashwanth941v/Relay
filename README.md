@@ -40,6 +40,7 @@ Wi-Fi network directly. The network sees exactly one device.
 | Path | Role |
 |---|---|
 | `Sources/` | SwiftUI menu bar app (status, Pause/Resume, mode) |
+| `Resources/AppIcon.icon` | Icon Composer document: phone with relay waves, with light, dark, tinted and clear variants |
 | `daemon/relay` | Root script that reconciles the kernel to desired state |
 | `daemon/com.local.relay.plist` | LaunchDaemon, event-driven via `WatchPaths` |
 
@@ -59,7 +60,8 @@ the PID is gone, and a 30s watchdog catches crashes too.
 
 ## Install
 
-Requires macOS 14+, Xcode command line tools, and an admin account.
+Requires macOS 14+, Xcode 26 or later (for `actool` and Icon Composer), and an
+admin account.
 
 ```bash
 # 1. Build and install the app (ad-hoc signed; fine for local use)

@@ -1,0 +1,18 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <g stroke="#FFFFFF" stroke-width="46" stroke-linecap="round">
+    <!-- iPhone body, square to the canvas and centred vertically. -->
+    <rect x="402" y="312" width="220" height="400" rx="56"/>
+    <!-- Signal waves leaving the right side. -->
+    <g>
+      <path d="M 660.6 466.0 A 60 60 0 0 1 660.6 558.0"/>
+      <path d="M 699.1 420.1 A 120 120 0 0 1 699.1 603.9"/>
+      <path d="M 737.7 374.1 A 180 180 0 0 1 737.7 649.9"/>
+    </g>
+    <!-- And the same on the left, mirrored. -->
+    <g transform="translate(1024 0) scale(-1 1)">
+      <path d="M 660.6 466.0 A 60 60 0 0 1 660.6 558.0"/>
+      <path d="M 699.1 420.1 A 120 120 0 0 1 699.1 603.9"/>
+      <path d="M 737.7 374.1 A 180 180 0 0 1 737.7 649.9"/>
+    </g>
+  </g>
+</svg>
