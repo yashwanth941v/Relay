@@ -282,12 +282,10 @@ struct SharePanel: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Connection", selection: modeBinding) {
-                Text("Automatic").tag(SharingMode.automatic)
-                Text("On demand").tag(SharingMode.onDemand)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            PillSegmentedPicker(options: [
+                ("Automatic", SharingMode.automatic),
+                ("On demand", SharingMode.onDemand),
+            ], selection: modeBinding)
 
             Text(modeExplanation)
                 .font(.caption)
@@ -411,5 +409,81 @@ struct SharePanel: View {
             get: { controller.hideIconWhenNoPhone },
             set: { controller.setHideIconWhenNoPhone($0) }
         )
+    }
+}
+
+// MARK: Segmented control
+
+/// A segmented control in the macOS 27 style: a capsule track, hairline
+/// separators between the segments, and a capsule of accent colour on the
+/// selected segment, rather than the stock inset selection rectangle.
+///
+/// The track is a capsule, not a lightly rounded rectangle: the selection is
+/// a capsule too, and any other radius leaves square track corners showing
+/// behind its rounded ends. The radii have to match concentrically.
+private struct PillSegmentedPicker<Option: Hashable>: View {
+    let options: [(label: String, option: Option)]
+    @Binding var selection: Option
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// One regular control height, so it lines up with the bordered buttons
+    /// elsewhere in the panel instead of reading as a toolbar-sized control.
+    private static var height: CGFloat { 24 }
+    /// Separator insets scale with the control: the design's 18pt separator in
+    /// a 28pt control, kept proportional here.
+    private static var separatorHeight: CGFloat { 16 }
+
+    /// A faint fill, like the system's own track. Opaque enough to read as a
+    /// control on the popover material, faint enough not to look like a box.
+    private var trackColor: Color {
+        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options.indices, id: \.self) { index in
+                if index > 0 {
+                    separator(between: options[index - 1].option, and: options[index].option)
+                }
+                segment(options[index])
+            }
+        }
+        .frame(height: Self.height)
+        .frame(maxWidth: .infinity)
+        .background(Capsule(style: .continuous).fill(trackColor))
+    }
+
+    private func segment(_ item: (label: String, option: Option)) -> some View {
+        let isSelected = item.option == selection
+        return Button {
+            selection = item.option
+        } label: {
+            Text(item.label)
+                .font(.system(size: 13))
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.height)
+                .background {
+                    if isSelected {
+                        Capsule(style: .continuous)
+                            .fill(Color.accentColor)
+                    }
+                }
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.label)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private func separator(between left: Option, and right: Option) -> some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.14))
+            .frame(width: 1, height: Self.separatorHeight)
+            // Layout stays fixed when the capsule arrives, so the segments do
+            // not re-flow around a vanished separator.
+            .opacity(left == selection || right == selection ? 0 : 1)
     }
 }
